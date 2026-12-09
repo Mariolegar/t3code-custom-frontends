@@ -1,0 +1,2 @@
+# Ramas frontend/* que entran a prod, una por línea.
+frontend/prueba

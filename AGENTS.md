@@ -1,3 +1,7 @@
+# Este fork: frontends custom
+
+Fork `Mariolegar/t3code-custom-frontends`. Aquí se hacen frontends custom para cargar en T3 Code de escritorio (View → Use Custom Frontend…), no temas. Antes de tocar nada leer `CUSTOM_FRONTENDS.md`: modelo de ramas (`main` espejo, `frontend/<nombre>` por modificación, `prod` = lo que carga la app), rutina tras cada update de T3 y reglas del build. Hablar en español con el usuario. El resto de este archivo es el de upstream.
+
 # T3 Code
 
 T3 Code is a minimal GUI for coding agents. A Node WebSocket server wraps provider CLIs and agents (Codex, Claude Code, Cursor, Grok, OpenCode, Antigravity, Kiro, Pi, Muse Code, fx) and serves web, desktop, and mobile clients.
