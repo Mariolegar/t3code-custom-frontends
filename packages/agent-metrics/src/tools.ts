@@ -7,7 +7,10 @@ export interface ToolItemInput {
   id?: string | undefined;
   type?: string | undefined;
   tool?: string | undefined;
+  toolName?: string | null | undefined;
   name?: string | undefined;
+  input?: unknown;
+  output?: unknown;
   title?: string | null | undefined;
   status?: string | null | undefined;
   startedAt?: TimestampInput;
@@ -34,6 +37,7 @@ export interface ToolCallStat {
   status: ToolCallStatus;
   rawStatus: string | null;
   retry: boolean;
+  retried: boolean;
   startedAtMs: number | null;
   completedAtMs: number | null;
   durationMs: number | null;
@@ -82,6 +86,7 @@ const TOOL_ITEM_TYPES = new Set([
   "command_execution",
   "file_change",
   "mcp_tool_call",
+  "dynamic_tool",
   "dynamic_tool_call",
   "collab_agent_tool_call",
   "web_search",
@@ -153,7 +158,10 @@ function buildRow(
   const type = typeof item.type === "string" && item.type.trim().length > 0 ? item.type : "tool";
   const explicitTool =
     (typeof item.tool === "string" && item.tool.trim().length > 0 ? item.tool : undefined) ??
-    (typeof item.name === "string" && item.name.trim().length > 0 ? item.name : undefined);
+    (typeof item.name === "string" && item.name.trim().length > 0 ? item.name : undefined) ??
+    (typeof item.toolName === "string" && item.toolName.trim().length > 0
+      ? item.toolName
+      : undefined);
   const tool = explicitTool ?? type;
   const rawId =
     typeof item.id === "string" && item.id.trim().length > 0 ? item.id : `tool-${inputIndex}`;
@@ -166,10 +174,11 @@ function buildRow(
   const retryFlag =
     rawStatus?.toLowerCase() === "retry" ||
     item.isRetry === true ||
-    (item.retry !== undefined && item.retry !== null) ||
+    item.retry != null ||
     (typeof item.attempts === "number" && item.attempts > 1);
   const normalizedStatus = baseStatus(rawStatus, completedAtMs !== null);
-  const status: ToolCallStatus = retryFlag ? "retry" : normalizedStatus;
+  const status: ToolCallStatus =
+    normalizedStatus === "error" ? "error" : retryFlag ? "retry" : normalizedStatus;
   const agent =
     (typeof item.agent === "string" && item.agent.trim().length > 0 ? item.agent : undefined) ??
     (typeof item.subagentId === "string" && item.subagentId.trim().length > 0
@@ -185,6 +194,7 @@ function buildRow(
     status,
     rawStatus,
     retry: retryFlag,
+    retried: retryFlag,
     startedAtMs,
     completedAtMs,
     durationMs: null,

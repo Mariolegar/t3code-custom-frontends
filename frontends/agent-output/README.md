@@ -10,7 +10,9 @@ Nombre del paquete: `@t3tools/frontend-agent-output`.
 ## Estado actual
 
 Esqueleto inicial: placeholder oscuro con marca `pulso` y estado «sin conexión».
-Todavía no incluye métricas, puente de escritorio ni `@t3tools/frontend-kit`.
+El `package.json` ya declara como dependencias del workspace `@t3tools/agent-metrics`,
+`@t3tools/contracts` y `@t3tools/frontend-kit`, pero la UI todavía no las usa ni hay
+puente de escritorio ni router.
 
 ## Construir
 

@@ -35,10 +35,14 @@
 ```sh
 vp i
 cd frontends/<nombre>
-vp build            # genera frontends/<nombre>/dist
-# o en vivo:
-vp dev              # pegar la Local URL en View → Use Custom Frontend…
+vp build                   # genera frontends/<nombre>/dist
+# o para reconstruir al guardar:
+vp build --watch
 ```
 
 En el escritorio: **View → Use Custom Frontend…** → elegir
 `frontends/<nombre>/dist` (ruta absoluta) → **Trust and Use**.
+
+`vp dev` sirve solo como preview en el navegador: el plugin Vite de T3 que firma el
+frontend para el escritorio vive en `apps/web` y este scaffold no lo incluye, así que la
+Local URL de `vp dev` no se puede cargar como frontend de escritorio.

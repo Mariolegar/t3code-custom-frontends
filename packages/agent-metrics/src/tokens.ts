@@ -149,6 +149,16 @@ export function estimateTokens(text: string, hint?: EstimateTokensHint | null): 
   return estimateTokensDetailed(text, hint).tokens;
 }
 
+export function tokenEstimateFactor(hint?: EstimateTokensHint | null): number {
+  return (
+    FAMILY_FACTORS[inferModelFamily(hint)] * normalizeCalibrationFactor(hint?.calibrationFactor)
+  );
+}
+
+export function estimateRawBaseTokens(text: string): number {
+  return text.length === 0 ? 0 : segmentBaseTokens(text);
+}
+
 export function computeCalibrationFactor(
   estimatedTokens: number,
   actualTokens: number,

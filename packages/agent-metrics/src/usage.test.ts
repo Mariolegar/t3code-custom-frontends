@@ -1,7 +1,7 @@
 import type { ThreadTokenUsageSnapshot, TurnTokenUsage } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
-import { summarizeUsage } from "./usage.ts";
+import { calibrateFromTurnUsage, summarizeUsage, turnUsageTokens } from "./usage.ts";
 
 describe("summarizeUsage", () => {
   it("summarizes a contract ThreadTokenUsageSnapshot", () => {
@@ -26,6 +26,8 @@ describe("summarizeUsage", () => {
       outputTokens: 5_000,
       reasoningTokens: 1_000,
       nonReasoningOutputTokens: 4_000,
+      otherInputTokens: 0,
+      otherOutputTokens: 0,
       totalTokens: 105_000,
     });
     expect(summary.cacheHitRate).toBeCloseTo(0.8, 10);
@@ -68,8 +70,8 @@ describe("summarizeUsage", () => {
     expect(summary.breakdown.reasoningTokens).toBe(100);
     expect(summary.breakdown.nonReasoningOutputTokens).toBe(200);
     expect(summary.breakdown.totalTokens).toBe(1_300);
-    expect(summary.cacheHitRate).toBeCloseTo(600 / 800, 10);
-    expect(summary.cacheHitRatePct).toBeCloseTo(75, 10);
+    expect(summary.cacheHitRate).toBeCloseTo(600 / 1_000, 10);
+    expect(summary.cacheHitRatePct).toBeCloseTo(60, 10);
     expect(summary.usageStatus).toBe("complete");
     expect(summary.hasSubagents).toBe(true);
     expect(summary.context.usedTokens).toBeNull();
@@ -149,7 +151,7 @@ describe("summarizeUsage", () => {
     });
     expect(exclusive.breakdown.uncachedInputTokens).toBe(1_000);
     expect(exclusive.breakdown.totalInputTokens).toBe(1_300);
-    expect(exclusive.cacheHitRate).toBeCloseTo(200 / 1_200, 10);
+    expect(exclusive.cacheHitRate).toBeCloseTo(200 / 1_300, 10);
 
     const onlyCache = summarizeUsage({ cachedInputTokens: 400, cacheCreationTokens: 100 });
     expect(onlyCache.breakdown.totalInputTokens).toBe(500);
@@ -184,5 +186,63 @@ describe("summarizeUsage", () => {
     expect(summary.context.remainingTokens).toBe(0);
     expect(summary.breakdown.reasoningTokens).toBe(5);
     expect(summary.breakdown.nonReasoningOutputTokens).toBe(0);
+  });
+
+  it("exposes otherUsage in totals and priced cost", () => {
+    const turn: TurnTokenUsage = {
+      usageScope: "main_agent",
+      usageStatus: "complete",
+      inputTokens: 1_000,
+      cachedInputTokens: 600,
+      cacheCreationTokens: 200,
+      outputTokens: 300,
+      reasoningTokens: 100,
+      hasSubagents: true,
+      otherUsage: { inputTokens: 500, outputTokens: 100 },
+      models: ["claude-sonnet-4"],
+    };
+    const summary = summarizeUsage(turn, {
+      pricing: {
+        inputUsdPerMillion: 3,
+        outputUsdPerMillion: 15,
+        cacheReadUsdPerMillion: 0.3,
+        cacheWriteUsdPerMillion: 3.75,
+      },
+    });
+    expect(summary.breakdown.otherInputTokens).toBe(500);
+    expect(summary.breakdown.otherOutputTokens).toBe(100);
+    expect(summary.breakdown.totalTokens).toBe(1_300 + 600);
+    expect(summary.cacheHitRate).toBeCloseTo(600 / 1_000, 10);
+    expect(summary.costUsd).toBeCloseTo(0.00903, 10);
+
+    expect(turnUsageTokens(turn)).toEqual({
+      inputTokens: 1_000,
+      outputTokens: 300,
+      otherInputTokens: 500,
+      otherOutputTokens: 100,
+      totalTokens: 1_900,
+    });
+  });
+
+  it("calibrates a text estimator factor from TurnTokenUsage output", () => {
+    const usage: TurnTokenUsage = {
+      usageScope: "main_agent",
+      usageStatus: "complete",
+      inputTokens: 100,
+      outputTokens: 120,
+      otherUsage: { inputTokens: 10, outputTokens: 60 },
+      hasSubagents: true,
+    };
+    expect(calibrateFromTurnUsage(1, 100, usage, { alpha: 0.2 })).toBeCloseTo(1.04, 10);
+    expect(calibrateFromTurnUsage(1, 100, usage, { alpha: 0.2, includeOther: true })).toBeCloseTo(
+      1.16,
+      10,
+    );
+    const partial: TurnTokenUsage = {
+      usageScope: "main_agent",
+      usageStatus: "partial",
+      hasSubagents: false,
+    };
+    expect(calibrateFromTurnUsage(1.1, 100, partial)).toBe(1.1);
   });
 });

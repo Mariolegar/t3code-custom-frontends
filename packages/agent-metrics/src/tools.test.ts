@@ -129,7 +129,7 @@ describe("computeToolStats", () => {
         attempts: 2,
       },
     ]);
-    expect(stats.statusCounts).toEqual({ ok: 1, error: 1, retry: 1, running: 1 });
+    expect(stats.statusCounts).toEqual({ ok: 1, error: 2, retry: 0, running: 1 });
     const pending = stats.tools.find((tool) => tool.rawStatus === "pending");
     expect(pending).toMatchObject({ status: "running", startedAtMs: null, durationMs: null });
     const completed = stats.tools.find((tool) => tool.type === "command_execution");
@@ -140,7 +140,7 @@ describe("computeToolStats", () => {
       completedAtMs: Date.parse("2026-01-01T00:00:02.000Z"),
     });
     const retried = stats.tools.find((tool) => tool.type === "dynamic_tool_call");
-    expect(retried).toMatchObject({ status: "retry", retry: true });
+    expect(retried).toMatchObject({ status: "error", retry: true, retried: true });
   });
 
   it("returns an empty result for unrelated items", () => {
@@ -158,5 +158,58 @@ describe("computeToolStats", () => {
       { id: "same", type: "web_search", status: "completed", startedAt: 1200, completedAt: 1300 },
     ]);
     expect(stats.tools.map((tool) => tool.id)).toEqual(["same", "same#1"]);
+  });
+
+  it("counts dynamic_tool items with the real contract shape and toolName", () => {
+    const stats = computeToolStats([
+      {
+        id: "dyn-1",
+        type: "dynamic_tool",
+        toolName: "read_file",
+        input: { path: "src/app.ts" },
+        output: { ok: true },
+        status: "completed",
+        startedAt: { epochMilliseconds: 1000 },
+        completedAt: { epochMilliseconds: 1250 },
+      },
+      {
+        id: "dyn-2",
+        type: "dynamic_tool",
+        toolName: null,
+        input: {},
+        status: "running",
+        startedAt: 1300,
+      },
+    ]);
+    expect(stats.totalCount).toBe(2);
+    expect(stats.tools.map((tool) => tool.tool)).toEqual(["read_file", "dynamic_tool"]);
+    expect(stats.tools[0]).toMatchObject({
+      id: "dyn-1",
+      type: "dynamic_tool",
+      status: "ok",
+      durationMs: 250,
+    });
+    expect(stats.countsByTool).toEqual({ dynamic_tool: 1, read_file: 1 });
+  });
+
+  it("keeps error counts when a failed tool was retried", () => {
+    const stats = computeToolStats([
+      {
+        id: "flaky",
+        type: "command_execution",
+        status: "failed",
+        attempts: 3,
+        startedAt: 1000,
+        completedAt: 1100,
+      },
+    ]);
+    expect(stats.statusCounts).toEqual({ ok: 0, error: 1, retry: 0, running: 0 });
+    expect(stats.tools[0]).toMatchObject({
+      status: "error",
+      rawStatus: "failed",
+      retry: true,
+      retried: true,
+    });
+    expect(stats.byTool[0]).toMatchObject({ count: 1, error: 1, retry: 0 });
   });
 });
