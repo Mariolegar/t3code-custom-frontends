@@ -1,0 +1,94 @@
+:root {
+  color-scheme: dark;
+
+  /* Paleta Pulso */
+  --bg: #0b0d10;
+  --surface: #12161b;
+  --surface-2: #181d24;
+  --line: #252c35;
+  --line-soft: #1b2129;
+  --text: #e8edf2;
+  --text-2: #a7b2be;
+  --text-3: #74808d;
+  --accent: #4dd6e8;
+  --accent-ink: #062128;
+  --openai: #f2f5f7;
+  --amber: #f5a524;
+  --violet: #a78bfa;
+  --green: #3ddc97;
+  --red: #ff5d6c;
+
+  /* Familias de modelo */
+  --family-anthropic: var(--accent);
+  --family-openai: var(--openai);
+  --family-google: var(--violet);
+  --family-other: var(--violet);
+  --family-fallback: var(--amber);
+
+  /* Tipografía */
+  --font-ui: system-ui, -apple-system, "Segoe UI", sans-serif;
+  --font-mono: ui-monospace, "SF Mono", "Cascadia Mono", monospace;
+  --text-eyebrow: 11px;
+  --text-label: 12px;
+  --text-body: 13px;
+  --text-lead: 15px;
+  --text-title: 20px;
+  --text-display-sm: 28px;
+  --text-display-md: 40px;
+  --text-display-lg: 56px;
+  --leading-text: 1.35;
+  --leading-figure: 1.1;
+  --tracking-eyebrow: 0.06em;
+  --tracking-figure: -0.02em;
+
+  /* Espaciado (base 4px) */
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 20px;
+  --space-6: 24px;
+  --space-8: 32px;
+  --space-10: 40px;
+
+  /* Radios */
+  --radius-chip: 4px;
+  --radius-control: 8px;
+  --radius-panel: 10px;
+  --radius-pill: 999px;
+
+  /* Bordes, foco y sombras */
+  --border-width: 1px;
+  --border: var(--border-width) solid var(--line);
+  --border-soft: var(--border-width) solid var(--line-soft);
+  --focus-width: 2px;
+  --focus-offset: 2px;
+  --shadow-popover: 0 8px 24px #0008;
+
+  /* Layout */
+  --rail-width: 56px;
+  --topbar-height: 56px;
+  --mobile-tabbar-height: 48px;
+  --shell-max-width: 1440px;
+  --panel-padding: var(--space-4);
+  --grid-gap: var(--space-3);
+  --row-height: 32px;
+
+  /* Movimiento (discreto; se anula con reduce) */
+  --transition-fast: 120ms ease;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :root {
+    --transition-fast: 0ms linear;
+  }
+
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}
