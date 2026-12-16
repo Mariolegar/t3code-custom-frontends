@@ -161,7 +161,7 @@ export function computeErrorSummary(items: readonly ErrorItemInput[]): ErrorSumm
     if (kind === "error") {
       rawEvents.push({ event: makeEvent("error", baseId), seq });
       seq += 1;
-      if (retry !== null || item.retry !== undefined) {
+      if (retry !== null) {
         rawEvents.push({ event: makeEvent("retry", `${baseId}:retry`), seq });
         seq += 1;
       }

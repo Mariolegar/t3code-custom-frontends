@@ -15,8 +15,10 @@ export interface StepItemInput {
   updatedAt?: TimestampInput;
   text?: string | undefined;
   reasoning?: string | undefined;
-  input?: string | undefined;
-  output?: string | undefined;
+  markdown?: string | undefined;
+  input?: unknown;
+  output?: unknown;
+  toolName?: string | null | undefined;
   tokens?: number | undefined;
   reasoningTokens?: number | undefined;
   outputTokens?: number | undefined;
@@ -25,6 +27,7 @@ export interface StepItemInput {
   runId?: string | null | undefined;
   turnStartedAt?: TimestampInput;
   ttftMs?: number | undefined;
+  firstTokenAt?: TimestampInput;
   title?: string | null | undefined;
   agent?: string | null | undefined;
   isRetry?: boolean | undefined;
@@ -42,6 +45,10 @@ export interface StepBreakdownOptions {
     | Readonly<Record<string, number | undefined>>
     | ReadonlyMap<string, number | undefined>
     | undefined;
+  firstTokenAtByTurn?:
+    | Readonly<Record<string, TimestampInput>>
+    | ReadonlyMap<string, TimestampInput>
+    | undefined;
   now?: number | undefined;
 }
 
@@ -57,6 +64,7 @@ export interface BreakdownStep {
   tokens: number;
   tokensSource: TokenSource;
   retry: boolean;
+  toolName: string | null;
 }
 
 export interface BreakdownTurn {
@@ -65,7 +73,7 @@ export interface BreakdownTurn {
   endedAtMs: number | null;
   durationMs: number | null;
   ttftMs: number | null;
-  ttftSource: "measured" | "reported" | null;
+  ttftSource: "measured" | "reported" | "estimated" | null;
   tokens: number;
   reasoningTokens: number;
   outputTokens: number;
@@ -104,6 +112,7 @@ const TOOL_TYPES = new Set([
   "command_execution",
   "file_change",
   "mcp_tool_call",
+  "dynamic_tool",
   "dynamic_tool_call",
   "collab_agent_tool_call",
   "web_search",
@@ -206,6 +215,7 @@ export function computeStepBreakdown(
       reportedTtftMs: number | null;
       itemStarts: number[];
       itemEnds: number[];
+      firstTokenAts: number[];
       toolCallCount: number;
     }
   >();
@@ -223,6 +233,7 @@ export function computeStepBreakdown(
         reportedTtftMs: null,
         itemStarts: [],
         itemEnds: [],
+        firstTokenAts: [],
         toolCallCount: 0,
       };
       turnGroups.set(turnId, group);
@@ -247,6 +258,8 @@ export function computeStepBreakdown(
     if (itemTtft !== null && group.reportedTtftMs === null) group.reportedTtftMs = itemTtft;
     if (itemStart !== null) group.itemStarts.push(itemStart);
     if (itemCompleted !== null) group.itemEnds.push(itemCompleted);
+    const itemFirstTokenAt = toEpochMs(item.firstTokenAt);
+    if (itemFirstTokenAt !== null) group.firstTokenAts.push(itemFirstTokenAt);
     if (USER_MESSAGE_TYPES.has(type) && itemStart !== null) {
       group.sendAtMs = group.sendAtMs === null ? itemStart : Math.min(group.sendAtMs, itemStart);
     }
@@ -277,7 +290,7 @@ export function computeStepBreakdown(
         tokens = explicit;
         tokensSource = "reported";
       } else {
-        tokens = estimateTokens(item.text ?? "", options.tokenHint);
+        tokens = estimateTokens(item.markdown ?? item.text ?? "", options.tokenHint);
         tokensSource = "estimated";
       }
     } else {
@@ -286,7 +299,11 @@ export function computeStepBreakdown(
         tokens = explicit;
         tokensSource = "reported";
       } else {
-        tokens = estimateTokens(item.input ?? item.text ?? "", options.tokenHint);
+        const inputText =
+          item.input === undefined || item.input === null
+            ? (item.text ?? "")
+            : stringifyToolInput(item.input);
+        tokens = estimateTokens(inputText, options.tokenHint);
         tokensSource = "estimated";
       }
     }
@@ -331,6 +348,10 @@ export function computeStepBreakdown(
       tokens,
       tokensSource,
       retry: retryFlag,
+      toolName:
+        kind === "tool" && typeof item.toolName === "string" && item.toolName.trim().length > 0
+          ? item.toolName
+          : null,
     });
   }
 
@@ -369,15 +390,22 @@ export function computeStepBreakdown(
     const firstTokenAt =
       firstTokenAtCandidates.length > 0 ? Math.min(...firstTokenAtCandidates) : null;
 
+    const optionFirstTokenAt = lookupTime(options.firstTokenAtByTurn, group.turnId);
+    const explicitFirstTokenAt =
+      optionFirstTokenAt ??
+      (group.firstTokenAts.length > 0 ? Math.min(...group.firstTokenAts) : null);
     const reportedTtft = lookupNumber(options.ttftByTurn, group.turnId) ?? group.reportedTtftMs;
     let ttftMs: number | null = null;
-    let ttftSource: "measured" | "reported" | null = null;
+    let ttftSource: "measured" | "reported" | "estimated" | null = null;
     if (reportedTtft !== null) {
       ttftMs = reportedTtft;
       ttftSource = "reported";
+    } else if (sendAtMs !== null && explicitFirstTokenAt !== null) {
+      ttftMs = Math.max(0, explicitFirstTokenAt - sendAtMs);
+      ttftSource = "measured";
     } else if (sendAtMs !== null && firstTokenAt !== null) {
       ttftMs = Math.max(0, firstTokenAt - sendAtMs);
-      ttftSource = "measured";
+      ttftSource = "estimated";
     }
 
     turns.push({
@@ -449,6 +477,16 @@ export function computeStepBreakdown(
     },
     tokenQuality: qualityOf(steps.map((step) => step.tokensSource)),
   };
+}
+
+function stringifyToolInput(value: unknown): string {
+  if (typeof value === "string") return value;
+  try {
+    const serialized = JSON.stringify(value);
+    return typeof serialized === "string" ? serialized : "";
+  } catch {
+    return String(value);
+  }
 }
 
 function statusLooksRetry(item: StepItemInput): boolean {

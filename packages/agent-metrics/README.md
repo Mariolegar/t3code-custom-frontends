@@ -58,12 +58,19 @@ API:
 ```ts
 const tracker = createMeterTracker({ windowSec: 60, bucketMs: 250, decayTauSec: 2.5 });
 const estimated = tracker.ingestTextDelta({ modelKey, text, at, label?, family?, hint? });
+const measured = tracker.ingestTokenDelta({
+  modelKey,
+  tokens,
+  at,
+  source: "turn_token_usage", // opcional, etiqueta de origen
+  quality: "measured",        // por defecto "measured"; admite "estimated"
+});
 const snap = tracker.tick(now);      // poda buckets fuera de ventana y devuelve snapshot
 const readOnly = tracker.snapshot(now);
 tracker.reset();                     // vaciar al cambiar de hilo
 ```
 
-Cada delta estima tokens con `estimateTokens(text, hint)` y los suma al bucket `floor(at / bucketMs)`. Los buckets fuera de la ventana se descartan en `tick`. `snapshot` no muta estado.
+Cada serie acumula el texto pendiente y estima la diferencia de tokens acumulada con valores fraccionales: no redondea ni fuerza mínimo 1 por fragmento, así que partir un texto en trozos de 1-2 caracteres o en espacios da el mismo total que el texto completo. La API devuelve y almacena esos valores fraccionales (la UI puede redondear al mostrar). Cada delta de texto se marca como calidad `estimated` y suma su diferencia al bucket `floor(at / bucketMs)`. Los buckets fuera de la ventana se descartan en `tick` y también en `snapshot`. `snapshot` no altera las métricas y poda la caché de buckets.
 
 Modelo visual (spec de Pulso):
 
@@ -76,16 +83,20 @@ Modelo visual (spec de Pulso):
 
 Cada modelo en `snapshot(now)` devuelve:
 
-`{ modelKey, label?, family, currentTokPerSec, peakTokPerSec, peakMeasuredTokPerSec, peakAt, tokensInWindow, points, lastEventAt, estimated: true }`.
+`{ modelKey, label?, family, currentTokPerSec, peakTokPerSec, peakMeasuredTokPerSec, peakAt, tokensInWindow, points, lastEventAt, lastSource, quality, estimated }`.
+
+Calidad: cada serie, cada punto (`points[i].quality`) y el snapshot global exponen `quality` (alias `kind`) con `"estimated" | "measured" | "mixed"`; `estimated` queda `false` solo cuando todo es medido. Los deltas de `ingestTextDelta` son siempre **estimados** (heurística local). `ingestTokenDelta` sirve para contadores reales del proveedor (`quality: "measured"` por defecto).
+
+Calibración con `TurnTokenUsage`: cuando termina un turno, usar `turnUsageTokens(usage)` (suma `inputTokens`, `outputTokens` y `otherUsage`) para introducir el consumo real con `ingestTokenDelta`, y `calibrateFromTurnUsage(factorAnterior, estimatedOutputTokens, usage, { alpha, includeOther })` para actualizar el `calibrationFactor` (EMA con `blendCalibrationFactor`) que luego se pasa en `estimateHint`/`hint`. Por defecto calibra contra `usage.outputTokens` (texto generado por el agente principal); con `includeOther: true` suma `otherUsage.outputTokens`.
 
 Totales globales: `totalTokensWindow`, `totalCurrentTokPerSec`, `totalPeakTokPerSec`, `totalPeakAt`, `totalPoints` (suma por bucket de todas las series).
 
 Qué es real y qué es suavizado:
 
-- `tokensInWindow` / `totalTokensWindow`: suma **real** (de estimaciones locales de tokens) de los buckets dentro de la ventana. No decae ni se suaviza.
+- `tokensInWindow` / `totalTokensWindow`: suma de los buckets dentro de la ventana (estimada o medida según su calidad). No decae ni se suaviza.
 - `currentTokPerSec`, `peakTokPerSec`, `rate`: tasa **suavizada** para mostrar (ataque + decaimiento). `currentTokPerSec` además decae dentro del bucket actual si no hay tokens en curso.
 - `measuredRate`, `peakMeasuredTokPerSec`: bruto por bucket, sin suavizado, para el tooltip.
-- Todo es `estimated: true`: la UI debe tratarlo como estimado salvo que la integración use contadores reales del proveedor.
+- Si una serie solo recibió deltas de texto, `quality` es `"estimated"` y `estimated: true`; la UI debe tratarlo como estimado salvo que la integración use contadores reales del proveedor.
 
 ## `summarizeUsage(input, options?)`
 
@@ -96,13 +107,14 @@ Supuestos alineados con el contrato:
 - `inputTokens` incluye lecturas y escrituras de caché (`cachedInputTokens`, `cacheCreationTokens`). `uncachedInput = max(0, inputTokens - cacheRead - cacheWrite)`. Se puede pasar `inputIncludesCache: false` si el origen reporta input sin caché.
 - `reasoningTokens` / `reasoningOutputTokens` es un subconjunto de `outputTokens`; no se suma aparte.
 - `inputTokens` ausente con cachés presentes se trata como `cacheRead + cacheWrite`.
+- `otherUsage` (`inputTokens`, `outputTokens`, consumo del proveedor más allá del agente principal) se expone como `otherInputTokens`/`otherOutputTokens` y suma en `totalTokens` y en el costo precio-por-token.
 
 Fórmulas:
 
-- `cacheHitRate = cacheRead / (cacheRead + uncachedInput)` (fracción 0..1, o `null` sin denominador); `cacheHitRatePct = cacheHitRate * 100`.
-- `totalTokens = uncachedInput + cacheRead + cacheWrite + outputTokens`.
+- `cacheHitRate = cacheRead / (uncachedInput + cacheRead + cacheWrite)` (las escrituras de caché cuentan como miss; fracción 0..1, o `null` sin denominador); `cacheHitRatePct = cacheHitRate * 100`.
+- `totalTokens = uncachedInput + cacheRead + cacheWrite + outputTokens + otherInputTokens + otherOutputTokens`.
 - Precio (`options.pricing` en USD por millón):
-  - `cost = (uncachedInput * input + cacheRead * cacheReadPrice + cacheWrite * cacheWritePrice + outputTokens * outputPrice) / 1e6`
+  - `cost = (uncachedInput * input + cacheRead * cacheReadPrice + cacheWrite * cacheWritePrice + outputTokens * outputPrice + otherInputTokens * input + otherOutputTokens * outputPrice) / 1e6`
   - Por defecto `cacheReadPrice = 0.1 * input`, `cacheWritePrice = 1.25 * input`.
   - `cacheSavingsUsd = cacheRead * max(0, input - cacheReadPrice) / 1e6`.
   - `options.cacheSavingsUsd` o `input.cacheSavingsUsd` tienen prioridad (`cacheSavingsSource: "given"`).
@@ -112,10 +124,11 @@ Fórmulas:
 
 ## `computeToolStats(items, options?)`
 
-Entrada flexible compatible con items de turno de `@t3tools/contracts` (`id`, `type`, `status`, `startedAt`, `completedAt`, `agent`, `title`, timestamps ISO o ms). Se consideran herramientas los tipos de ciclo de vida (`command_execution`, `file_change`, `mcp_tool_call`, `dynamic_tool_call`, `collab_agent_tool_call`, `web_search`, `image_view`, `file_search`), cualquier `*_tool_call` / `*_execution`, o items con `tool`/`name`.
+Entrada flexible compatible con items de turno de `@t3tools/contracts` (`id`, `type`, `status`, `startedAt`, `completedAt`, `agent`, `title`, timestamps ISO o ms). Se consideran herramientas los tipos de ciclo de vida (`command_execution`, `file_change`, `mcp_tool_call`, `dynamic_tool`, `dynamic_tool_call`, `collab_agent_tool_call`, `web_search`, `image_view`, `file_search`), cualquier `*_tool_call` / `*_execution`, o items con `tool`/`name`/`toolName`.
 
-- Nombre: `tool` o `name` si existen; si no, el `type`.
-- Estado normalizado a `ok | error | retry | running` (contrato: `completed`→`ok`; `failed/declined/cancelled/interrupted`→`error`; `running/pending/idle/waiting/inProgress`→`running`). `isRetry`, `retry`, `attempts > 1` o status `retry` marcan `retry`. Se conserva `rawStatus`.
+- Tipos: incluye `dynamic_tool` del contrato (`toolName` es el nombre; `toolName: null` cae al `type`) además de `dynamic_tool_call` y el resto.
+- Nombre: `tool`, `name` o `toolName` si existen; si no, el `type`.
+- Estado normalizado a `ok | error | retry | running` (contrato: `completed`→`ok`; `failed/declined/cancelled/interrupted`→`error`; `running/pending/idle/waiting/inProgress`→`running`). `isRetry`, `retry`, `attempts > 1` o status `retry` marcan `retry`/`retried`. Un tool con error y reintentos conserva `status: "error"` y marca `retried: true`, para no perder el conteo de error. Se conserva `rawStatus`.
 - Duración: `completedAt - startedAt` si ambos existen. Un item en curso usa `now - startedAt` solo si `options.now` se pasa. `offsetMs` es relativo al primer inicio; `spanMs` es el span total de la línea de tiempo.
 - p50/p95: percentiles con interpolación lineal sobre duraciones finalizadas (se excluyen `running`). `percentile` usa la posición `(n - 1) * p`.
 - `overlaps`: pares de intervalos con solapamiento real (`overlapMs > 0`).
@@ -125,12 +138,12 @@ Salida: `tools`, `countsByTool`, `byTool` (conteos por estado, duración total, 
 
 ## `computeStepBreakdown(items, options?)`
 
-Agrupa items tipo `reasoning` (thinking), `assistant_message`/`output`/`proposed_plan` (texto) y tools. Ignora `user_message`, errores y avisos.
+Agrupa items tipo `reasoning` (thinking), `assistant_message`/`output`/`proposed_plan` (texto) y tools, incluido `dynamic_tool` (con `toolName` expuesto en el paso). Ignora `user_message`, errores y avisos.
 
-- Tokens: si el item trae `tokens` / `reasoningTokens` / `outputTokens` se marcan `reported`; si no, se estiman con `estimateTokens` sobre `text`/`reasoning` (reasoning/output) o `input` (tool, para no contar la salida de la herramienta) y se marcan `estimated`. `tokenQuality` es `measured`, `estimated` o `mixed`.
+- Tokens: si el item trae `tokens` / `reasoningTokens` / `outputTokens` se marcan `reported`; si no, se estiman con `estimateTokens` sobre `text`/`reasoning` (reasoning), `markdown ?? text` (output, porque `proposed_plan` trae `markdown` en el contrato) o `input` (tool, serializado a JSON si no es string, para no contar la salida de la herramienta) y se marcan `estimated`. `tokenQuality` es `measured`, `estimated` o `mixed`.
 - Turno: clave `turnId ?? runId ?? turn-N ?? "current"`. Tokens por turno = suma de pasos; `reasoningRatio = reasoning / (reasoning + output)` (`null` si es 0).
 - Duraciones: `completedAt - startedAt`; un paso sin completar usa `now - startedAt` si `options.now` existe. Turno: desde el envío (`options.turnStarts[turnId]`, `turnStartedAt` del item, o `user_message.startedAt`) o el primer inicio, hasta el último fin.
-- TTFT: prioridad a `options.ttftByTurn[turnId]` o `item.ttftMs` (`reported`); si no, `primer startedAt de reasoning/output/tool - inicio del turno` (`measured`). Sin timestamps queda `null` (la UI muestra `—`). p50/p95 sobre TTFT de turnos con dato.
+- TTFT: prioridad a `options.ttftByTurn[turnId]` o `item.ttftMs` (`reported`); luego un timestamp explícito de primer token (`options.firstTokenAtByTurn[turnId]` o `item.firstTokenAt`) menos el inicio del turno (`measured`); si solo se infiere del primer `startedAt` de reasoning/output/tool, se marca `estimated`. Sin timestamps queda `null` (la UI muestra `—`). p50/p95 sobre TTFT de turnos con dato.
 
 Salida: `steps`, `turns`, `totals`, `durations` (por tipo y total), `ttft { p50Ms, p95Ms, sampleCount }`, `tokenQuality`.
 
@@ -138,7 +151,7 @@ Salida: `steps`, `turns`, `totals`, `durations` (por tipo y total), `ttft { p50M
 
 Filtra items `type`/`kind` `error` o `retry` (o con campo `error`).
 
-- Un item `error` genera evento `error`. Si trae `retry` (como `OrchestrationV2ProviderRetry` del contrato) genera además un evento `retry` con `attempt`, `maxAttempts`, `retryDelayMs` y `nextRetryAtMs = at + retryDelayMs`.
+- Un item `error` genera evento `error`. Si trae `retry` no nulo (como `OrchestrationV2ProviderRetry` del contrato; `retry: null` no genera nada) genera además un evento `retry` con `attempt`, `maxAttempts`, `retryDelayMs` y `nextRetryAtMs = at + retryDelayMs`.
 - Campos desde `failure` (`class`, `message`, `code`, `retryable`, `resetAt`) con fallbacks a `error`, `message`, `code`, `title`, `agent`, `provider`.
 - `atMs` usa el primer timestamp disponible (`startedAt`, `completedAt`, `updatedAt`).
 - `byClass`, `byCode`, `byAgent` cuentan solo eventos de error (valores nulos como `"unknown"`). `totalRetries` cuenta eventos `retry`.

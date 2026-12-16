@@ -9,16 +9,22 @@ cada frontend nuevo se construye desde cero en `frontends/<nombre>` como app Vit
 independiente, con su propio `dist` (sin imports desde `apps/web` ni reutilizar su código).
 El workspace de pnpm incluye `frontends/*`.
 
-- **Build y carga**: `cd frontends/<nombre> && vp build` genera `frontends/<nombre>/dist`.
-  Se carga en T3 Code de escritorio con **View → Use Custom Frontend…** eligiendo esa
-  carpeta (ruta absoluta) o arrastrando/pegando su ruta; la app recarga al cambiar el build.
-  También se puede desarrollar con `vp dev` en `frontends/<nombre>` y pegar la Local URL.
+- **Build y carga**: `cd frontends/<nombre> && vp build` genera `frontends/<nombre>/dist`;
+  con `vp build --watch` se reconstruye al guardar. Se carga en T3 Code de escritorio con
+  **View → Use Custom Frontend…** eligiendo esa carpeta (ruta absoluta) o arrastrando/pegando
+  su ruta; la app recarga al cambiar el build. El servidor de `vp dev` **no** sirve para
+  cargar en el escritorio: el plugin Vite de T3 que firma el frontend para el escritorio solo
+  existe en `apps/web`, así que el scaffold no se considera confiable por esa vía. `vp dev`
+  queda solo como preview en navegador.
 - **Relación con ramas**:
   - `frontend/<nombre>` (legacy) sigue siendo un parche a `apps/web` que entra a `prod`
     mediante `frontends.txt`.
   - `frontends/<nombre>` es una app propia dentro del repo; sus cambios se integran en
     `prod` como código del monorepo y no se listan en `frontends.txt` (ese archivo es solo
     para las ramas legacy `frontend/*`). El build resultante se carga desde `dist`.
+  - Los `frontends/*` del monorepo conviven con `prod`: al rehacer `prod` sobre una versión
+    nueva de upstream hay que conservar sus commits (merge o cherry-pick de la rama que los
+    contiene); un `git checkout -B prod v<nueva>` seco los descartaría.
 - **Requisitos del frontend**:
   - `index.html` en la raíz del build y assets con rutas absolutas al origen (`/assets/...`).
   - Hash routing para conservar estado/hilo al recargar.
@@ -58,7 +64,7 @@ La elección del frontend se guarda en los ajustes del escritorio, por dispositi
 1. Copiar la versión de **About T3 Code**.
 2. `git fetch upstream --tags`
 3. Por cada rama en `frontends.txt`: `git rebase --onto v<nueva> v<anterior> frontend/<nombre>`, resolver conflictos, `vp run typecheck`.
-4. `git checkout -B prod v<nueva>`, cherry-pick del commit de docs y `git merge --no-ff` de cada rama de la lista.
+4. `git checkout -B prod v<nueva>`, cherry-pick del commit de docs, reincorporar los commits de `frontends/*` del monorepo (merge o cherry-pick; no descartarlos) y `git merge --no-ff` de cada rama de la lista.
 5. `vp i`, `vp run typecheck`, `cd apps/web && vp build`.
 6. `git tag prod/v<nueva>` y push de `prod` (forzado), las ramas y el tag.
 

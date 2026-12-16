@@ -199,4 +199,15 @@ describe("computeErrorSummary", () => {
     expect(summary.totalRetries).toBe(1);
     expect(summary.byClass).toEqual({ usage_limit: 1 });
   });
+
+  it("does not emit a phantom retry when retry is null", () => {
+    const summary = computeErrorSummary([
+      { id: "e-null", type: "error", status: "failed", startedAt: t0, retry: null },
+      { id: "e-missing", type: "error", status: "failed", startedAt: t1 },
+    ]);
+    expect(summary.totalErrors).toBe(2);
+    expect(summary.totalRetries).toBe(0);
+    expect(summary.events.map((event) => event.id)).toEqual(["e-null", "e-missing"]);
+    expect(summary.lastRetryAtMs).toBeNull();
+  });
 });

@@ -1,3 +1,6 @@
+import type { TurnTokenUsage } from "@t3tools/contracts";
+import { blendCalibrationFactor, normalizeCalibrationFactor } from "./tokens.ts";
+
 export type UsageStatus = "complete" | "partial" | "unavailable" | "unknown";
 
 export interface UsageSummaryInput {
@@ -17,6 +20,10 @@ export interface UsageSummaryInput {
   localCommand?: boolean | undefined;
   cacheSavingsUsd?: number | undefined;
   inputIncludesCache?: boolean | undefined;
+  otherUsage?:
+    | { inputTokens?: number | undefined; outputTokens?: number | undefined }
+    | null
+    | undefined;
 }
 
 export interface TokenPricing {
@@ -41,6 +48,8 @@ export interface UsageBreakdown {
   outputTokens: number;
   reasoningTokens: number;
   nonReasoningOutputTokens: number;
+  otherInputTokens: number;
+  otherOutputTokens: number;
   totalTokens: number;
 }
 
@@ -112,11 +121,13 @@ export function summarizeUsage(
     nonNegative(input.reasoningTokens ?? input.reasoningOutputTokens),
   );
   const nonReasoningOutputTokens = Math.max(0, outputTokens - reasoningTokens);
-  const totalTokens = totalInput + outputTokens;
+  const otherInputTokens = nonNegative(input.otherUsage?.inputTokens);
+  const otherOutputTokens = nonNegative(input.otherUsage?.outputTokens);
+  const totalTokens = totalInput + outputTokens + otherInputTokens + otherOutputTokens;
 
   const cacheReported =
     input.cachedInputTokens !== undefined || input.cacheCreationTokens !== undefined;
-  const hitDenominator = cacheRead + uncachedInput;
+  const hitDenominator = cacheRead + uncachedInput + cacheWrite;
   const cacheHitRate = cacheReported && hitDenominator > 0 ? cacheRead / hitDenominator : null;
   const cacheHitRatePct = cacheHitRate === null ? null : cacheHitRate * 100;
 
@@ -132,7 +143,9 @@ export function summarizeUsage(
       (uncachedInput * inputPrice +
         cacheRead * cacheReadPrice +
         cacheWrite * cacheWritePrice +
-        outputTokens * outputPrice) /
+        outputTokens * outputPrice +
+        otherInputTokens * inputPrice +
+        otherOutputTokens * outputPrice) /
       1_000_000;
     pricedSavingsUsd = cacheReported
       ? (cacheRead * Math.max(0, inputPrice - cacheReadPrice)) / 1_000_000
@@ -195,6 +208,8 @@ export function summarizeUsage(
       outputTokens,
       reasoningTokens,
       nonReasoningOutputTokens,
+      otherInputTokens,
+      otherOutputTokens,
       totalTokens,
     },
     cacheHitRate,
@@ -219,4 +234,48 @@ export function summarizeUsage(
     hasSubagents: input.hasSubagents === true,
     localCommand: input.localCommand === true,
   };
+}
+
+export interface TurnUsageCalibrationOptions {
+  includeOther?: boolean | undefined;
+  alpha?: number | undefined;
+}
+
+export function turnUsageTokens(usage: TurnTokenUsage): {
+  inputTokens: number;
+  outputTokens: number;
+  otherInputTokens: number;
+  otherOutputTokens: number;
+  totalTokens: number;
+} {
+  const inputTokens = nonNegative(usage.inputTokens);
+  const outputTokens = nonNegative(usage.outputTokens);
+  const otherInputTokens = nonNegative(usage.otherUsage?.inputTokens);
+  const otherOutputTokens = nonNegative(usage.otherUsage?.outputTokens);
+  return {
+    inputTokens,
+    outputTokens,
+    otherInputTokens,
+    otherOutputTokens,
+    totalTokens: inputTokens + outputTokens + otherInputTokens + otherOutputTokens,
+  };
+}
+
+export function calibrateFromTurnUsage(
+  previousFactor: number | undefined,
+  estimatedTokens: number,
+  usage: TurnTokenUsage,
+  options: TurnUsageCalibrationOptions = {},
+): number {
+  if (
+    typeof usage.outputTokens !== "number" ||
+    !Number.isFinite(usage.outputTokens) ||
+    usage.outputTokens < 0
+  ) {
+    return normalizeCalibrationFactor(previousFactor);
+  }
+  const actualOutput =
+    usage.outputTokens +
+    (options.includeOther === true ? nonNegative(usage.otherUsage?.outputTokens) : 0);
+  return blendCalibrationFactor(previousFactor, estimatedTokens, actualOutput, options.alpha);
 }

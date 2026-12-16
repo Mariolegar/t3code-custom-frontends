@@ -87,7 +87,7 @@ describe("computeStepBreakdown", () => {
       endedAtMs: 1800,
       durationMs: 800,
       ttftMs: 100,
-      ttftSource: "measured",
+      ttftSource: "estimated",
       tokenQuality: "measured",
     });
     expect(t2).toMatchObject({
@@ -101,7 +101,7 @@ describe("computeStepBreakdown", () => {
       endedAtMs: 5800,
       durationMs: 800,
       ttftMs: 200,
-      ttftSource: "measured",
+      ttftSource: "estimated",
       tokenQuality: "estimated",
     });
     expect(result.ttft).toEqual({ p50Ms: 150, p95Ms: 195, sampleCount: 2 });
@@ -219,6 +219,133 @@ describe("computeStepBreakdown", () => {
       durationMs: 0,
       ttftMs: null,
       tokenQuality: "estimated",
+    });
+  });
+
+  it("uses markdown for proposed_plan output tokens", () => {
+    const markdown = "# Plan\n\n1. Uno\n2. Dos";
+    const result = computeStepBreakdown([
+      { id: "u", type: "user_message", startedAt: 1000, turnId: "t" },
+      {
+        id: "plan",
+        type: "proposed_plan",
+        markdown,
+        text: "texto obsoleto",
+        startedAt: 1100,
+        completedAt: 1200,
+        turnId: "t",
+      },
+      {
+        id: "plan-fallback",
+        type: "proposed_plan",
+        text: "solo texto",
+        startedAt: 1300,
+        completedAt: 1400,
+        turnId: "t2",
+      },
+    ]);
+    const plan = result.steps.find((step) => step.id === "plan");
+    expect(plan).toMatchObject({
+      kind: "output",
+      tokens: estimateTokens(markdown),
+      tokensSource: "estimated",
+    });
+    const fallback = result.steps.find((step) => step.id === "plan-fallback");
+    expect(fallback?.tokens).toBe(estimateTokens("solo texto"));
+  });
+
+  it("classifies dynamic_tool contract items and estimates their input", () => {
+    const input = { command: "ls -la", cwd: "/tmp" };
+    const result = computeStepBreakdown(
+      [
+        {
+          id: "user",
+          type: "user_message",
+          startedAt: { epochMilliseconds: 1000 },
+          turnId: "turn",
+        },
+        {
+          id: "dyn",
+          type: "dynamic_tool",
+          toolName: "run_shell",
+          input,
+          output: { stdout: "ok" },
+          status: "completed",
+          startedAt: { epochMilliseconds: 1100 },
+          completedAt: { epochMilliseconds: 1400 },
+          turnId: "turn",
+        },
+      ],
+      { now: 2000 },
+    );
+    const step = result.steps[0];
+    expect(step).toMatchObject({
+      id: "dyn",
+      type: "dynamic_tool",
+      kind: "tool",
+      toolName: "run_shell",
+      tokensSource: "estimated",
+      durationMs: 300,
+    });
+    expect(step?.tokens).toBe(estimateTokens(JSON.stringify(input)));
+    expect(result.turns[0]).toMatchObject({
+      turnId: "turn",
+      toolCallCount: 1,
+      toolTokens: step?.tokens,
+    });
+  });
+
+  it("marks inferred TTFT as estimated and explicit first-token timestamps as measured", () => {
+    const inferred = computeStepBreakdown([
+      { id: "u", type: "user_message", startedAt: 1000, turnId: "inferred" },
+      {
+        id: "r",
+        type: "reasoning",
+        startedAt: 1250,
+        completedAt: 1400,
+        text: "x",
+        turnId: "inferred",
+      },
+    ]);
+    expect(inferred.turns[0]).toMatchObject({
+      ttftMs: 250,
+      ttftSource: "estimated",
+    });
+
+    const explicitItem = computeStepBreakdown([
+      { id: "u", type: "user_message", startedAt: 1000, turnId: "explicit" },
+      {
+        id: "r",
+        type: "reasoning",
+        startedAt: 1300,
+        firstTokenAt: 1120,
+        completedAt: 1400,
+        text: "x",
+        turnId: "explicit",
+      },
+    ]);
+    expect(explicitItem.turns[0]).toMatchObject({
+      ttftMs: 120,
+      ttftSource: "measured",
+    });
+
+    const explicitOption = computeStepBreakdown(
+      [
+        { id: "u", type: "user_message", startedAt: 1000, turnId: "opt" },
+        {
+          id: "r",
+          type: "reasoning",
+          startedAt: 1300,
+          completedAt: 1400,
+          text: "x",
+          turnId: "opt",
+        },
+      ],
+      { firstTokenAtByTurn: { opt: 1080 } },
+    );
+    expect(explicitOption.turns[0]).toMatchObject({
+      ttftMs: 80,
+      ttftSource: "measured",
     });
   });
 });
