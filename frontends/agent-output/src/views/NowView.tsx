@@ -1,142 +1,129 @@
-import { EmptyState, MetricStat, Panel } from "../components";
-import { WaitingGlyph } from "../lib/icons";
+import { useMemo } from "react";
 
-function ChartGrid() {
-  const marks = [0, 20, 40, 60, 80, 100];
-  return (
-    <svg
-      className="chart-empty-grid"
-      viewBox="0 0 100 100"
-      preserveAspectRatio="none"
-      aria-hidden="true"
-    >
-      {marks.map((mark) => (
-        <line
-          key={`h-${mark}`}
-          className={mark === 100 ? "chart-grid-base" : "chart-grid-line"}
-          x1="0"
-          x2="100"
-          y1={mark}
-          y2={mark}
-        />
-      ))}
-      {marks.map((mark) => (
-        <line key={`v-${mark}`} className="chart-grid-soft" x1={mark} x2={mark} y1="0" y2="100" />
-      ))}
-    </svg>
-  );
-}
+import { EmptyState, Panel, Skeleton, StatusPill } from "../components";
+import { WaitingGlyph } from "../lib/icons";
+import { LiveMeterPanel } from "../panels/live/LiveMeterPanel";
+import { LiveSummaryRow } from "../panels/live/LiveSummaryRow";
+import { deriveTtft, selectTopModel } from "../panels/live/liveModel";
+import { selectActiveRun } from "../data/selectors";
+import { usePulsoConnection, usePulsoMeter, usePulsoThread } from "../runtime";
+import "../panels/live/live.css";
 
 export function NowView() {
-  return (
-    <div className="view">
-      <h1 className="sr-only">Ahora</h1>
+  const { connection, demo, error, retry } = usePulsoConnection();
+  const { threads, selectedThread, projection } = usePulsoThread();
+  const meter = usePulsoMeter();
+  const ttft = useMemo(() => deriveTtft(projection), [projection]);
+  const activeRun = useMemo(
+    () => (projection === null ? null : selectActiveRun(projection)),
+    [projection],
+  );
 
-      <Panel
-        className="panel-hero"
-        title="Agent output"
-        subtitle="Lectura en vivo del hilo activo · ventana fija de 60 s"
-        actions={
-          <span
-            className="hero-total figure"
-            aria-label="Total de tokens desconocido: sin conexión"
-          >
-            —<span className="hero-total-unit">tok in 60s</span>
-          </span>
-        }
-      >
-        <p className="sr-only" aria-live="polite">
-          Sin conexión — esperando stream de salida del agente.
-        </p>
+  const topModel = selectTopModel(meter);
+  const activeModelLabel =
+    topModel !== null
+      ? (topModel.label ?? topModel.modelKey)
+      : (activeRun?.model.label ?? selectedThread?.model.label ?? null);
+  const activeModelHint =
+    topModel !== null
+      ? "serie en vivo"
+      : activeRun !== null
+        ? "run activo"
+        : selectedThread !== null
+          ? "modelo del hilo"
+          : null;
 
-        <div className="metric-row">
-          <MetricStat
-            label="tok/s ahora"
-            value="—"
-            unit="tok/s"
-            quality="measured"
-            hint="sin conexión"
-          />
-          <MetricStat
-            label="pico 60 s"
-            value="—"
-            unit="tok/s"
-            quality="measured"
-            hint="sin conexión"
-          />
-          <MetricStat
-            label="TTFT p50 / p95"
-            value="—"
-            unit="ms"
-            quality="measured"
-            hint="sin conexión"
-          />
-          <MetricStat
-            label="costo/min"
-            value="—"
-            unit="USD/min"
-            quality="measured"
-            hint="sin conexión"
-          />
-        </div>
+  const isLoading =
+    connection === "connecting" || (connection === "reconnecting" && threads.length === 0);
+  const isOffline = connection === "offline" || connection === "error";
 
-        <div
-          className="chart-empty"
-          role="group"
-          aria-label="Gráfica de tokens por segundo: sin datos, esperando stream"
-        >
-          <ChartGrid />
-          <span className="chart-axis chart-axis-start eyebrow">-60s</span>
-          <span className="chart-axis chart-axis-end eyebrow">ahora</span>
-          <EmptyState
-            compact
-            icon={<WaitingGlyph />}
-            title="Esperando salida…"
-            description="Sin conexión — elegí un hilo para ver la curva de tokens por segundo."
-            action={
-              <button
-                type="button"
-                className="button"
-                disabled
-                aria-label="Elegí un hilo (no disponible sin conexión)"
-              >
-                Elegí un hilo
-              </button>
-            }
-          />
-        </div>
-      </Panel>
-
-      <div className="view-grid">
+  if (isLoading) {
+    return (
+      <div className="view">
+        <h1 className="sr-only">Ahora</h1>
         <Panel
-          className="span-7"
-          title="Contexto y compactación"
-          subtitle="Ventana de contexto, segmentos y margen de compactación"
+          className="panel-hero"
+          title="Agent output"
+          subtitle="Lectura en vivo del hilo activo · ventana fija de 60 s"
         >
-          <EmptyState
-            compact
-            title="Esperando uso de contexto"
-            description="Sin conexión — el gauge se dibujará cuando llegue el snapshot contextUsage del hilo."
-          />
-        </Panel>
-
-        <Panel
-          className="span-5"
-          title="Errores y reintentos"
-          subtitle="Cronología de fallos y reintentos por agente"
-          actions={
-            <span className="counter-chip figure" aria-label="Sin datos todavía">
-              —
-            </span>
-          }
-        >
-          <EmptyState
-            compact
-            title="Sin actividad registrada"
-            description="Sin conexión — esperando stream para listar errores y reintentos."
+          <div className="metric-row" aria-hidden="true">
+            {[0, 1, 2, 3].map((key) => (
+              <Skeleton key={key} height={84} radius={8} />
+            ))}
+          </div>
+          <Skeleton
+            className="live-skeleton-chart"
+            height="var(--live-chart-height, 280px)"
+            radius={8}
+            srLabel="Cargando medidor de salida…"
           />
         </Panel>
       </div>
+    );
+  }
+
+  if (isOffline) {
+    return (
+      <div className="view">
+        <h1 className="sr-only">Ahora</h1>
+        <Panel
+          className="panel-hero"
+          title="Agent output"
+          subtitle="Lectura en vivo del hilo activo · sin conexión"
+          actions={<StatusPill status="offline" label="Sin conexión" role="status" />}
+        >
+          <div className="chart-empty">
+            <EmptyState
+              icon={<WaitingGlyph />}
+              title={connection === "error" ? "Error de conexión" : "Sin conexión"}
+              description={
+                error ??
+                "No se pudo conectar con T3 Code. Abrí Pulso desde el escritorio o reintentá la conexión."
+              }
+              action={
+                <button type="button" className="button" onClick={retry}>
+                  Reintentar
+                </button>
+              }
+            />
+          </div>
+        </Panel>
+      </div>
+    );
+  }
+
+  if (selectedThread === null) {
+    return (
+      <div className="view">
+        <h1 className="sr-only">Ahora</h1>
+        <Panel
+          className="panel-hero"
+          title="Agent output"
+          subtitle="Sin hilo seleccionado · ventana fija de 60 s"
+          actions={<StatusPill status="muted" label="Sin hilo" />}
+        >
+          <div className="chart-empty">
+            <EmptyState
+              icon={<WaitingGlyph />}
+              title="Elegí un hilo"
+              description="No hay ningún hilo seleccionado. Elegí uno en el selector superior para ver la curva de tokens por segundo."
+            />
+          </div>
+        </Panel>
+      </div>
+    );
+  }
+
+  return (
+    <div className="view">
+      <h1 className="sr-only">Ahora</h1>
+      <LiveMeterPanel meter={meter} demo={demo} ttft={ttft} />
+      <LiveSummaryRow
+        meter={meter}
+        ttft={ttft}
+        activeModelLabel={activeModelLabel}
+        activeModelHint={activeModelHint}
+      />
     </div>
   );
 }
