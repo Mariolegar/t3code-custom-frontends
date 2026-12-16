@@ -4,6 +4,22 @@ Fork `Mariolegar/t3code-custom-frontends`. Aquí se hacen frontends custom para 
 
 # T3 Code
 
+## Frontends
+
+- Los frontends propios nuevos viven en `frontends/<nombre>` como apps Vite + React desde
+  cero (workspace `frontends/*`), con build propio en `frontends/<nombre>/dist`.
+- No importar código de `apps/web` en un frontend propio. Usar dependencias del catálogo
+  de `pnpm-workspace.yaml` (`"catalog:"`); no inventar versiones.
+- Requisitos del build: `index.html` en la raíz de `dist`, assets con ruta absoluta
+  (`/assets/...`), hash routing, y sin `VITE_HTTP_URL` ni `VITE_WS_URL`.
+- Cargar en el escritorio con **View → Use Custom Frontend…** apuntando a
+  `frontends/<nombre>/dist`. Las ramas legacy `frontend/<nombre>` (parches a `apps/web`,
+  listadas en `frontends.txt`) siguen siendo otra cosa.
+- Primer frontend: `frontends/agent-output` («Pulso»). Ver `CUSTOM_FRONTENDS.md` y
+  `frontends/README.md`.
+
+## Upstream notes
+
 T3 Code is a minimal GUI for coding agents. A Node WebSocket server wraps provider CLIs and agents (Codex, Claude Code, Cursor, Grok, OpenCode, Antigravity, Kiro, Pi, Muse Code, fx) and serves web, desktop, and mobile clients.
 
 You can think of T3 Code as an open source "bring-your-own-subscription" alternative to apps like Claude Desktop, Codex App, Cursor Glass and Conductor.

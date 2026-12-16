@@ -2,15 +2,40 @@
 
 Este fork guarda los frontends custom que cargamos en T3 Code de escritorio con **View → Use Custom Frontend…** (en Windows, tocar **Alt** para ver el menú). Guía oficial: [docs/user/custom-frontends.md](docs/user/custom-frontends.md).
 
+## Monorepo de frontends
+
+Además de los parches legacy a `apps/web`, el fork es un monorepo de frontends propios:
+cada frontend nuevo se construye desde cero en `frontends/<nombre>` como app Vite + React
+independiente, con su propio `dist` (sin imports desde `apps/web` ni reutilizar su código).
+El workspace de pnpm incluye `frontends/*`.
+
+- **Build y carga**: `cd frontends/<nombre> && vp build` genera `frontends/<nombre>/dist`.
+  Se carga en T3 Code de escritorio con **View → Use Custom Frontend…** eligiendo esa
+  carpeta (ruta absoluta) o arrastrando/pegando su ruta; la app recarga al cambiar el build.
+  También se puede desarrollar con `vp dev` en `frontends/<nombre>` y pegar la Local URL.
+- **Relación con ramas**:
+  - `frontend/<nombre>` (legacy) sigue siendo un parche a `apps/web` que entra a `prod`
+    mediante `frontends.txt`.
+  - `frontends/<nombre>` es una app propia dentro del repo; sus cambios se integran en
+    `prod` como código del monorepo y no se listan en `frontends.txt` (ese archivo es solo
+    para las ramas legacy `frontend/*`). El build resultante se carga desde `dist`.
+- **Requisitos del frontend**:
+  - `index.html` en la raíz del build y assets con rutas absolutas al origen (`/assets/...`).
+  - Hash routing para conservar estado/hilo al recargar.
+  - No definir `VITE_HTTP_URL` ni `VITE_WS_URL`: el puente de escritorio aporta el backend.
+  - Sin imports de `apps/web`; dependencias desde el catálogo de `pnpm-workspace.yaml`.
+- **Primer frontend**: `agent-output` (producto **Pulso**), dashboard oscuro de telemetría
+  de agentes. Ver [`frontends/agent-output/README.md`](frontends/agent-output/README.md).
+
 ## Ramas
 
-| Ref | Qué es |
-|---|---|
-| `main` | Espejo de `pingdotgg/t3code`. No se commitea aquí; solo se sincroniza. |
-| `v<versión>` | Tags de upstream. Cada versión de T3 Code tiene el suyo, por ejemplo `v0.1.16-nightly.20261209.5980`. |
-| `frontend/<nombre>` | Una modificación por rama, basada en el tag de la versión instalada. |
-| `prod` | Tag de la versión instalada + este documento + las `frontend/*` listadas en [`frontends.txt`](frontends.txt). Es lo que carga la app. Rama por defecto. |
-| `prod/v<versión>` | Tag de cada build de `prod` que usamos, para saber sobre qué versión de T3 Code iba. |
+| Ref                 | Qué es                                                                                                                                                  |
+| ------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `main`              | Espejo de `pingdotgg/t3code`. No se commitea aquí; solo se sincroniza.                                                                                  |
+| `v<versión>`        | Tags de upstream. Cada versión de T3 Code tiene el suyo, por ejemplo `v0.1.16-nightly.20261209.5980`.                                                   |
+| `frontend/<nombre>` | Una modificación por rama, basada en el tag de la versión instalada.                                                                                    |
+| `prod`              | Tag de la versión instalada + este documento + las `frontend/*` listadas en [`frontends.txt`](frontends.txt). Es lo que carga la app. Rama por defecto. |
+| `prod/v<versión>`   | Tag de cada build de `prod` que usamos, para saber sobre qué versión de T3 Code iba.                                                                    |
 
 Una modificación entra a `prod` cuando se agrega su rama a `frontends.txt`. Para sacarla se borra la línea y se rehace `prod`.
 
