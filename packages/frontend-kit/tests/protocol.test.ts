@@ -1,6 +1,11 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import { encodeRpcAck, encodeRpcRequest, parseRpcFrames } from "../src/protocol.ts";
+import {
+  encodeRpcAck,
+  encodeRpcRequest,
+  parseRpcFrames,
+  parseRpcFramesResult,
+} from "../src/protocol.ts";
 
 describe("frontend-kit protocol", () => {
   it("encodes a Request frame as Effect RPC JSON", () => {
@@ -84,5 +89,23 @@ describe("frontend-kit protocol", () => {
     expect(parseRpcFrames("not json")).toEqual([]);
     expect(parseRpcFrames("null")).toEqual([]);
     expect(parseRpcFrames(encodeRpcAck("1"))).toEqual([{ _tag: "Ack", requestId: "1" }]);
+  });
+
+  it("reports malformed frames while ignoring unknown future tags", () => {
+    const invalidJson = parseRpcFramesResult("not json");
+    expect(invalidJson.frames).toEqual([]);
+    expect(invalidJson.issues).toHaveLength(1);
+
+    const malformedChunk = parseRpcFramesResult('{"_tag":"Chunk","requestId":"1"}');
+    expect(malformedChunk.frames).toEqual([]);
+    expect(malformedChunk.issues).toHaveLength(1);
+
+    const malformedRequest = parseRpcFramesResult('{"_tag":"Request","id":"1"}');
+    expect(malformedRequest.frames).toEqual([]);
+    expect(malformedRequest.issues).toHaveLength(1);
+
+    const unknown = parseRpcFramesResult('{"_tag":"UnknownFutureFrame","extra":1}');
+    expect(unknown.frames).toEqual([]);
+    expect(unknown.issues).toEqual([]);
   });
 });

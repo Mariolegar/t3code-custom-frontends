@@ -122,44 +122,71 @@ function parseExit(value: unknown): RpcExit | null {
   return null;
 }
 
-function parseFrame(value: unknown): RpcFrame | null {
-  if (!isRecord(value)) return null;
-  switch (value._tag) {
+type FrameParseResult =
+  | { readonly _tag: "frame"; readonly frame: RpcFrame }
+  | { readonly _tag: "ignore" }
+  | { readonly _tag: "invalid"; readonly message: string };
+
+function parseFrame(value: unknown): FrameParseResult {
+  if (!isRecord(value)) {
+    return { _tag: "invalid", message: "RPC frame must be a JSON object." };
+  }
+  const tag = value._tag;
+  if (typeof tag !== "string") {
+    return { _tag: "invalid", message: "RPC frame is missing a string _tag." };
+  }
+  switch (tag) {
     case "Request": {
-      if (!isRpcRequestId(value.id) || typeof value.tag !== "string") return null;
+      if (!isRpcRequestId(value.id) || typeof value.tag !== "string") {
+        return { _tag: "invalid", message: "Malformed RPC Request frame." };
+      }
       return {
-        _tag: "Request",
-        id: value.id,
-        tag: value.tag,
-        payload: value.payload,
-        headers: parseHeaders(value.headers),
-        ...(value.isNotification === true ? { isNotification: true as const } : {}),
-        ...(value.discard === true ? { discard: true as const } : {}),
+        _tag: "frame",
+        frame: {
+          _tag: "Request",
+          id: value.id,
+          tag: value.tag,
+          payload: value.payload,
+          headers: parseHeaders(value.headers),
+          ...(value.isNotification === true ? { isNotification: true as const } : {}),
+          ...(value.discard === true ? { discard: true as const } : {}),
+        },
       };
     }
     case "Ack":
-      return isRpcRequestId(value.requestId) ? { _tag: "Ack", requestId: value.requestId } : null;
+      return isRpcRequestId(value.requestId)
+        ? { _tag: "frame", frame: { _tag: "Ack", requestId: value.requestId } }
+        : { _tag: "invalid", message: "Malformed RPC Ack frame." };
     case "Interrupt":
       return isRpcRequestId(value.requestId)
-        ? { _tag: "Interrupt", requestId: value.requestId }
-        : null;
+        ? { _tag: "frame", frame: { _tag: "Interrupt", requestId: value.requestId } }
+        : { _tag: "invalid", message: "Malformed RPC Interrupt frame." };
     case "Ping":
-      return { _tag: "Ping" };
+      return { _tag: "frame", frame: { _tag: "Ping" } };
     case "Pong":
-      return { _tag: "Pong" };
+      return { _tag: "frame", frame: { _tag: "Pong" } };
     case "Chunk": {
-      if (!isRpcRequestId(value.requestId) || !Array.isArray(value.values)) return null;
-      return { _tag: "Chunk", requestId: value.requestId, values: value.values };
+      if (!isRpcRequestId(value.requestId) || !Array.isArray(value.values)) {
+        return { _tag: "invalid", message: "Malformed RPC Chunk frame." };
+      }
+      return {
+        _tag: "frame",
+        frame: { _tag: "Chunk", requestId: value.requestId, values: value.values },
+      };
     }
     case "Exit": {
-      if (!isRpcRequestId(value.requestId)) return null;
+      if (!isRpcRequestId(value.requestId)) {
+        return { _tag: "invalid", message: "Malformed RPC Exit frame." };
+      }
       const exit = parseExit(value.exit);
-      return exit === null ? null : { _tag: "Exit", requestId: value.requestId, exit };
+      return exit === null
+        ? { _tag: "invalid", message: "Malformed RPC Exit frame." }
+        : { _tag: "frame", frame: { _tag: "Exit", requestId: value.requestId, exit } };
     }
     case "Defect":
-      return { _tag: "Defect", defect: value.defect };
+      return { _tag: "frame", frame: { _tag: "Defect", defect: value.defect } };
     default:
-      return null;
+      return { _tag: "ignore" };
   }
 }
 
@@ -170,23 +197,40 @@ function decodeText(value: unknown): string | null {
   return null;
 }
 
-export function parseRpcFrames(raw: unknown): ReadonlyArray<RpcFrame> {
+export interface RpcFrameParseIssue {
+  readonly message: string;
+}
+
+export interface RpcFrameParseResult {
+  readonly frames: ReadonlyArray<RpcFrame>;
+  readonly issues: ReadonlyArray<RpcFrameParseIssue>;
+}
+
+export function parseRpcFramesResult(raw: unknown): RpcFrameParseResult {
   const text = decodeText(raw);
-  if (text === null) return [];
-  if (text.trim().length === 0) return [];
+  if (text === null) {
+    return { frames: [], issues: [{ message: "RPC frame payload is not text or bytes." }] };
+  }
+  if (text.trim().length === 0) return { frames: [], issues: [] };
   let decoded: unknown;
   try {
     decoded = JSON.parse(text);
   } catch {
-    return [];
+    return { frames: [], issues: [{ message: "RPC message is not valid JSON." }] };
   }
   const items = Array.isArray(decoded) ? decoded : [decoded];
   const frames: RpcFrame[] = [];
+  const issues: RpcFrameParseIssue[] = [];
   for (const item of items) {
-    const frame = parseFrame(item);
-    if (frame !== null) frames.push(frame);
+    const parsed = parseFrame(item);
+    if (parsed._tag === "frame") frames.push(parsed.frame);
+    else if (parsed._tag === "invalid") issues.push({ message: parsed.message });
   }
-  return frames;
+  return { frames, issues };
+}
+
+export function parseRpcFrames(raw: unknown): ReadonlyArray<RpcFrame> {
+  return parseRpcFramesResult(raw).frames;
 }
 
 export function encodeRpcFrame(frame: RpcClientFrame): string {

@@ -67,6 +67,7 @@ describe("frontend-kit bootstrap", () => {
     expect(wsUrl.pathname).toBe("/ws");
     expect(wsUrl.searchParams.get("wsTicket")).toBe("ticket+with/special=chars");
     expect(wsUrl.searchParams.get("orchestrationProtocol")).toBe("2");
+    expect(wsUrl.searchParams.get("ackWindow")).toBe("4");
 
     const existing = new URL(
       buildWebSocketUrl({ wsBaseUrl: "wss://host.test/ws?keep=1", wsTicket: "abc" }),
@@ -107,6 +108,7 @@ describe("frontend-kit bootstrap", () => {
     expect(wsUrl.pathname).toBe("/ws");
     expect(wsUrl.searchParams.get("wsTicket")).toBe("fresh-ticket");
     expect(wsUrl.searchParams.get("orchestrationProtocol")).toBe("2");
+    expect(wsUrl.searchParams.get("ackWindow")).toBe("4");
   });
 
   it("fails clearly when the local environment is disabled", async () => {
