@@ -1,8 +1,10 @@
 import { useEffect, useState, type ReactNode } from "react";
 
 import { StatusPill, Tabs } from "./components";
-import type { TabItem } from "./components";
+import type { StatusPillStatus, TabItem } from "./components";
 import { CostsGlyph, DesignGlyph, FlowGlyph, NowGlyph, PauseGlyph, ThreadGlyph } from "./lib/icons";
+import { PulsoProvider, usePulso } from "./runtime";
+import type { ConnectionStatus } from "./runtime";
 import { CostsView } from "./views/CostsView";
 import { DesignView } from "./views/DesignView";
 import { FlowView } from "./views/FlowView";
@@ -50,15 +52,54 @@ const navItems: readonly { id: RouteId; label: string; glyph: ReactNode; shortcu
   { id: "costos", label: "Costos", glyph: <CostsGlyph />, shortcut: "3" },
 ];
 
-export function App() {
+function connectionPill(
+  connection: ConnectionStatus,
+  demo: boolean,
+  selectedThreadTitle: string | null,
+  error: string | null,
+): { status: StatusPillStatus; label: string; detail: string } {
+  if (demo) {
+    return { status: "live", label: "demo", detail: "datos sintéticos" };
+  }
+  switch (connection) {
+    case "live":
+      return {
+        status: "live",
+        label: "En vivo",
+        detail: selectedThreadTitle ?? "stream activo",
+      };
+    case "connecting":
+      return { status: "reconnecting", label: "Conectando", detail: "abriendo stream" };
+    case "reconnecting":
+      return { status: "reconnecting", label: "Reconectando", detail: "reintentando conexión" };
+    case "offline":
+      return { status: "offline", label: "Sin conexión", detail: error ?? "esperando stream" };
+    case "error":
+      return {
+        status: "offline",
+        label: "Sin conexión",
+        detail: error ?? "error de conexión",
+      };
+  }
+}
+
+function PulsoApp() {
   const [hash, setHash] = useState(() => window.location.hash);
   const { route, threadId } = parseHash(hash);
+  const { connection, demo, demoNotice, error, retry, threads, selectedThreadId, selectThread } =
+    usePulso();
+  const selectedThread = threads.find((thread) => thread.id === selectedThreadId) ?? null;
 
   useEffect(() => {
     const onHashChange = () => setHash(window.location.hash);
     window.addEventListener("hashchange", onHashChange);
     return () => window.removeEventListener("hashchange", onHashChange);
   }, []);
+
+  const activeThreadId = threadId ?? selectedThreadId;
+  const pill = connectionPill(connection, demo, selectedThread?.title ?? null, error);
+  const disconnected = !demo && connection !== "live";
+  const canRetry = connection === "offline" || connection === "error";
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
@@ -76,22 +117,27 @@ export function App() {
       const next = keyToRoute[event.key];
       if (!next) return;
       event.preventDefault();
-      const current = parseHash(window.location.hash);
-      window.location.hash = buildHash(next, current.threadId);
+      window.location.hash = buildHash(next, activeThreadId);
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, []);
+  }, [activeThreadId]);
 
   const tabs: TabItem[] = navItems.map((item) => ({
     id: item.id,
     label: item.label,
-    href: buildHash(item.id, threadId),
+    href: buildHash(item.id, activeThreadId),
     glyph: item.glyph,
     shortcut: item.shortcut,
   }));
 
-  const threadLabel = threadId ? `hilo: ${threadId}` : "Elegí un hilo";
+  const threadLabel = selectedThread?.title ?? "Elegí un hilo";
+  const bannerMessage =
+    connection === "connecting"
+      ? "Conectando con T3 Code…"
+      : connection === "reconnecting"
+        ? "Reconectando con T3 Code…"
+        : (error ?? "Sin conexión con T3 Code.");
 
   return (
     <div className="app-shell">
@@ -105,7 +151,7 @@ export function App() {
         />
         <a
           className="rail-utility"
-          href={buildHash("design", threadId)}
+          href={buildHash("design", activeThreadId)}
           aria-current={route === "design" ? "page" : undefined}
           aria-label="Galería de diseño (demo)"
         >
@@ -119,39 +165,56 @@ export function App() {
           <div className="brand-group">
             <a
               className="brand"
-              href={buildHash("ahora", threadId)}
+              href={buildHash("ahora", activeThreadId)}
               aria-label="Pulso — ir a Ahora"
             >
               pulso
             </a>
             <StatusPill
-              status="offline"
-              label="sin conexión"
-              detail="esperando stream"
+              status={pill.status}
+              label={pill.label}
+              detail={pill.detail}
               role="status"
             />
           </div>
 
           <div className="topbar-thread">
-            <button
-              type="button"
-              className="thread-picker"
-              disabled
-              aria-haspopup="listbox"
-              aria-expanded={false}
-              aria-label={`${threadLabel} — selector no disponible sin conexión`}
-            >
+            <div className="thread-picker">
               <span className="thread-picker-icon" aria-hidden="true">
                 <ThreadGlyph />
               </span>
-              <span className="thread-picker-text mono">{threadLabel}</span>
+              <select
+                className="thread-picker-select mono"
+                aria-label={`Hilo activo: ${threadLabel}`}
+                value={selectedThreadId ?? ""}
+                onChange={(event) => {
+                  const value = event.target.value;
+                  selectThread(value.length > 0 ? value : null);
+                }}
+                disabled={threads.length === 0}
+              >
+                {threads.length === 0 || selectedThreadId === null ? (
+                  <option value="">Elegí un hilo</option>
+                ) : null}
+                {threads.map((thread) => (
+                  <option key={thread.id} value={thread.id}>
+                    {thread.title} · {thread.projectTitle ?? "sin proyecto"} · {thread.model.label}
+                    {thread.archived ? " (archivado)" : ""}
+                  </option>
+                ))}
+              </select>
               <span className="thread-picker-chevron" aria-hidden="true">
                 ▾
               </span>
-            </button>
+            </div>
           </div>
 
           <div className="topbar-actions">
+            {canRetry ? (
+              <button type="button" className="button" onClick={retry}>
+                Reintentar
+              </button>
+            ) : null}
             <span className="window-chip mono" aria-label="Ventana fija de 60 segundos">
               60 s
             </span>
@@ -159,7 +222,11 @@ export function App() {
               type="button"
               className="icon-button"
               disabled
-              aria-label="Pausar (sin stream activo)"
+              aria-label={
+                connection === "live"
+                  ? "Pausar (no disponible todavía)"
+                  : "Pausar (sin stream activo)"
+              }
             >
               <PauseGlyph />
             </button>
@@ -167,6 +234,26 @@ export function App() {
         </header>
 
         <main className="content">
+          {demo ? (
+            <div className="demo-banner" role="note">
+              <span className="demo-flag">demo</span>
+              <p>{demoNotice}</p>
+            </div>
+          ) : null}
+          {disconnected ? (
+            <div className="demo-banner runtime-banner" role="status">
+              <span className="demo-flag">
+                {connection === "offline" || connection === "error" ? "sin conexión" : "conectando"}
+              </span>
+              <p>{bannerMessage}</p>
+              {canRetry ? (
+                <button type="button" className="button" onClick={retry}>
+                  Reintentar
+                </button>
+              ) : null}
+            </div>
+          ) : null}
+
           {route === "ahora" ? <NowView /> : null}
           {route === "flujo" ? <FlowView /> : null}
           {route === "costos" ? <CostsView /> : null}
@@ -174,5 +261,13 @@ export function App() {
         </main>
       </div>
     </div>
+  );
+}
+
+export function App() {
+  return (
+    <PulsoProvider>
+      <PulsoApp />
+    </PulsoProvider>
   );
 }

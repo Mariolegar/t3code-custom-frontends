@@ -142,6 +142,30 @@
   color: var(--text-2);
 }
 
+.thread-picker:focus-within {
+  border-color: var(--accent);
+}
+
+.thread-picker-select {
+  flex: 1;
+  min-width: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+  appearance: none;
+}
+
+.thread-picker-select:disabled {
+  cursor: default;
+}
+
+.thread-picker-select option {
+  background: var(--surface-2);
+  color: var(--text);
+}
+
 .topbar-actions {
   display: flex;
   align-items: center;
@@ -329,6 +353,7 @@
 .demo-banner {
   display: flex;
   align-items: center;
+  flex-wrap: wrap;
   gap: var(--space-3);
   padding: var(--space-3) var(--space-4);
   border: 1px dashed var(--amber);
@@ -336,6 +361,11 @@
   background: var(--surface);
   color: var(--text-2);
   font-size: var(--text-label);
+}
+
+.runtime-banner p {
+  flex: 1;
+  min-width: 180px;
 }
 
 .gallery-row {
