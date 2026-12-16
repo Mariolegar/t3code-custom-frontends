@@ -1,13 +1,16 @@
-// @effect-diagnostics globalTimers:off - This browser transport runs without an Effect runtime.
-import { FrontendKitError, RpcRemoteError } from "./errors.ts";
+// @effect-diagnostics globalTimers:off globalDate:off - This browser transport runs without an Effect runtime.
+import { connectionClosedExit, exitHasDefect, FrontendKitError, RpcRemoteError } from "./errors.ts";
 import {
   encodeRpcAck,
   encodeRpcInterrupt,
   encodeRpcPing,
   encodeRpcRequest,
-  parseRpcFrames,
+  parseRpcFramesResult,
   type RpcExit,
 } from "./protocol.ts";
+
+const DEFAULT_PING_INTERVAL_MS = 5_000;
+const DEFAULT_PING_TIMEOUT_MS = 15_000;
 
 export type RpcConnectionState =
   | "idle"
@@ -48,6 +51,7 @@ export interface RpcClientOptions {
   readonly createWebSocket?: (url: string) => RpcWebSocketLike;
   readonly reconnect?: boolean | ReconnectOptions;
   readonly pingIntervalMs?: number;
+  readonly pingTimeoutMs?: number;
   readonly onStateChange?: (state: RpcConnectionState, previous: RpcConnectionState) => void;
   readonly onOpen?: (info: RpcOpenInfo) => void;
   readonly onClose?: (info: RpcCloseInfo) => void;
@@ -122,6 +126,7 @@ export class T3RpcClient {
   private readonly streams = new Map<string, ActiveStream>();
   private reconnectTimer: ReturnType<typeof setTimeout> | undefined;
   private pingTimer: ReturnType<typeof setInterval> | undefined;
+  private lastInboundAt = 0;
   private closeRequested = false;
   private hasConnected = false;
   private reconnectAttempts = 0;
@@ -195,8 +200,8 @@ export class T3RpcClient {
         // Ignore close failures on an already closed socket.
       }
     }
-    this.streams.clear();
     const error = new FrontendKitError("connection_closed", "T3 RPC client was closed.");
+    this.failStreams(connectionClosedExit(error.message));
     this.failPending(error);
     const waiters = this.connectWaiters.splice(0);
     for (const waiter of waiters) waiter.reject(error);
@@ -341,6 +346,32 @@ export class T3RpcClient {
     for (const request of pending) request.reject(error);
   }
 
+  private failStreams(exit: RpcExit): void {
+    if (this.streams.size === 0) return;
+    const active = Array.from(this.streams.values());
+    this.streams.clear();
+    for (const stream of active) {
+      try {
+        stream.onExit?.(exit);
+      } catch (cause) {
+        this.reportError(cause);
+      }
+    }
+  }
+
+  private disconnectStreams(): void {
+    if (this.streams.size === 0) return;
+    const active = Array.from(this.streams.values());
+    this.streams.clear();
+    for (const stream of active) {
+      try {
+        stream.onDisconnect?.();
+      } catch (cause) {
+        this.reportError(cause);
+      }
+    }
+  }
+
   private connectSocket(isReconnect: boolean): Promise<void> {
     return new Promise<void>((resolve, reject) => {
       void this.runAttempt(isReconnect, resolve, reject);
@@ -418,17 +449,10 @@ export class T3RpcClient {
         opened ? "T3 WebSocket connection closed." : "Could not connect to the T3 WebSocket.",
       );
       this.failPending(error);
-      const active = Array.from(this.streams.values());
-      this.streams.clear();
-      for (const stream of active) {
-        try {
-          stream.onDisconnect?.();
-        } catch (cause) {
-          this.reportError(cause);
-        }
-      }
       if (opened) {
         const willReconnect = !this.closeRequested && this.options.reconnect !== false;
+        if (willReconnect) this.disconnectStreams();
+        else this.failStreams(connectionClosedExit(error.message));
         try {
           this.options.onClose?.({
             ...(event?.code === undefined ? {} : { code: event.code }),
@@ -450,6 +474,7 @@ export class T3RpcClient {
         return;
       }
       if (this.closeRequested) {
+        this.failStreams(connectionClosedExit(error.message));
         this.setState("closed");
         reject(error);
         return;
@@ -478,7 +503,17 @@ export class T3RpcClient {
       const reconnected = this.hasConnected;
       this.hasConnected = true;
       this.setState("connected");
-      this.startPing(socket);
+      this.startPing(socket, () => {
+        this.reportError(
+          new FrontendKitError("connection_closed", "T3 WebSocket stopped responding."),
+        );
+        try {
+          socket.close(4000, "ping timeout");
+        } catch {
+          // Ignore close failures.
+        }
+        handleClosed({ code: 4000, reason: "ping timeout" });
+      });
       try {
         this.options.onOpen?.({ attempt, reconnected });
       } catch (cause) {
@@ -490,6 +525,7 @@ export class T3RpcClient {
     };
     socket.onmessage = (event) => {
       if (this.socket !== socket || closedHandled) return;
+      this.lastInboundAt = Date.now();
       this.handleMessage(event.data);
     };
     socket.onerror = (event) => {
@@ -523,12 +559,19 @@ export class T3RpcClient {
     }, delay);
   }
 
-  private startPing(socket: RpcWebSocketLike): void {
+  private startPing(socket: RpcWebSocketLike, onTimeout: () => void): void {
     this.stopPing();
-    const interval = this.options.pingIntervalMs;
-    if (interval === undefined || interval <= 0) return;
+    const interval = this.options.pingIntervalMs ?? DEFAULT_PING_INTERVAL_MS;
+    if (!Number.isFinite(interval) || interval <= 0) return;
+    const timeout = this.options.pingTimeoutMs ?? DEFAULT_PING_TIMEOUT_MS;
+    this.lastInboundAt = Date.now();
     this.pingTimer = setInterval(() => {
       if (this.socket !== socket) return;
+      const now = Date.now();
+      if (timeout > 0 && now - this.lastInboundAt >= timeout) {
+        onTimeout();
+        return;
+      }
       this.sendRaw(encodeRpcPing());
     }, interval);
   }
@@ -540,8 +583,11 @@ export class T3RpcClient {
   }
 
   private handleMessage(data: unknown): void {
-    const frames = parseRpcFrames(data);
-    for (const frame of frames) {
+    const parsed = parseRpcFramesResult(data);
+    for (const issue of parsed.issues) {
+      this.reportError(new FrontendKitError("protocol_error", issue.message));
+    }
+    for (const frame of parsed.frames) {
       switch (frame._tag) {
         case "Pong":
         case "Ping":
@@ -584,6 +630,15 @@ export class T3RpcClient {
           const stream = this.streams.get(key);
           if (stream !== undefined) {
             this.streams.delete(key);
+            if (exitHasDefect(frame.exit)) {
+              this.reportError(
+                new FrontendKitError(
+                  "rpc_defect",
+                  "T3 stream ended with an RPC defect.",
+                  frame.exit,
+                ),
+              );
+            }
             try {
               stream.onExit?.(frame.exit);
             } catch (cause) {
@@ -621,6 +676,16 @@ export class T3RpcClient {
             }
           }
           break;
+        }
+      }
+    }
+    if (parsed.issues.length > 0) {
+      const socket = this.socket;
+      if (socket !== null) {
+        try {
+          socket.close(1002, "protocol error");
+        } catch {
+          // Ignore close failures.
         }
       }
     }

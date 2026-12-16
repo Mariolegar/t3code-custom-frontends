@@ -58,8 +58,23 @@ export class RpcRemoteError extends FrontendKitError {
   }
 }
 
+export function connectionClosedExit(message = "T3 connection was closed."): RpcExit {
+  return {
+    _tag: "Failure",
+    cause: [{ _tag: "Fail", error: new FrontendKitError("connection_closed", message) }],
+  };
+}
+
+export function exitHasDefect(exit: RpcExit): boolean {
+  return exit._tag === "Failure" && exit.cause.some((cause) => cause._tag === "Die");
+}
+
 export function exitToError(exit: RpcExit): FrontendKitError {
-  return exit._tag === "Failure"
-    ? new RpcRemoteError(exit)
-    : new FrontendKitError("rpc_failed", "RPC stream ended before returning a value.");
+  if (exit._tag === "Success") {
+    return new FrontendKitError("rpc_failed", "RPC stream ended before returning a value.");
+  }
+  for (const cause of exit.cause) {
+    if (cause._tag === "Fail" && cause.error instanceof FrontendKitError) return cause.error;
+  }
+  return new RpcRemoteError(exit);
 }

@@ -8,7 +8,7 @@ No depende de `@t3tools/client-runtime` ni de onboarding/servicios de Effect. So
 
 - Bootstrap: `window.desktopBridge.getLocalEnvironmentBootstraps()` devuelve el entorno primario con `id === PRIMARY_LOCAL_ENVIRONMENT_ID` (`"primary"`), `httpBaseUrl`, `wsBaseUrl` y `getLocalEnvironmentBearerToken()` (`packages/contracts/src/ipc.ts:383`, `apps/desktop/src/ipc/methods/window.ts:183`).
 - Ticket WS: `POST {httpBaseUrl}/api/auth/websocket-ticket/rpc` con `Authorization: Bearer <token>` devuelve `{ ticket, expiresAt }` (`packages/contracts/src/environmentHttp.ts:657`, `apps/server/src/auth/http.ts:492`). Se pide un ticket nuevo en cada conexión/reconexión.
-- URL de socket: `{wsBaseUrl}/ws?wsTicket=...&orchestrationProtocol=2` (`ORCHESTRATION_PROTOCOL_QUERY_PARAM`/`ORCHESTRATION_PROTOCOL_VERSION` en `packages/contracts/src/environment.ts:15`; validado en `apps/server/src/ws.ts:1280`).
+- URL de socket: `{wsBaseUrl}/ws?wsTicket=...&orchestrationProtocol=2&ackWindow=4` (`ORCHESTRATION_PROTOCOL_QUERY_PARAM`/`ORCHESTRATION_PROTOCOL_VERSION` en `packages/contracts/src/environment.ts:15`; `ackWindow` en `apps/server/src/terminal/OutputProtocol.ts`; validado en `apps/server/src/ws.ts:1280`).
 - RPC: frames JSON de Effect (`RpcSerialization.layerJson`, `apps/server/src/ws.ts:4818`) con `_tag`:
   - Cliente → servidor: `{"_tag":"Request", id, tag, payload, headers: []}`, `{"_tag":"Ack", requestId}`, `{"_tag":"Interrupt", requestId}`, `{"_tag":"Ping"}`.
   - Servidor → cliente: `{"_tag":"Chunk", requestId, values:[...]}` y `{"_tag":"Exit", requestId, exit:{_tag:"Success", value}|{_tag:"Failure", cause:[...]}}` (`node_modules/effect/src/rpc/RpcMessage.ts`).
@@ -60,6 +60,12 @@ interface T3Client {
   getShellSnapshot(options?: ShellSubscribeInput): Promise<OrchestrationV2ShellSnapshot>
   subscribeThread(threadId: string, options?: ThreadSubscribeOptions): T3Subscription
 }
+interface T3Subscription {
+  id: number
+  cancel(): void
+  isActive(): boolean
+  resync(afterSequence?: number): void // cancela y reabre sin afterSequence (o con el indicado)
+}
 
 // codecs.ts / sequences.ts
 decodeThreadStreamItem(value): OrchestrationV2ThreadStreamItem | null
@@ -83,15 +89,19 @@ interface T3ClientOptions {
   createWebSocket?: (url: string) => RpcWebSocketLike; // inyectable para tests
   resolveSocketUrl?: () => string | Promise<string>; // override completo (tests/custom)
   reconnect?: boolean | { initialDelayMs?: number; maxDelayMs?: number; factor?: number };
-  pingIntervalMs?: number; // opcional; el servidor ya manda Pong cada 20 s
+  pingIntervalMs?: number; // por defecto 5000; 0/negativo desactiva el keepalive
+  pingTimeoutMs?: number; // por defecto 15000; sin frames entrantes cierra y reconecta
 }
 ```
 
 - `connect()` resuelve al abrir el primer socket; si falla rechaza con `FrontendKitError` (no reintenta el primer intento). Tras conectar, los cortes se reconectan con backoff exponencial (`initialDelayMs=250`, `factor=2`, `maxDelayMs=10_000`) hasta `close()`.
-- En cada reconexión se vuelve a pedir bearer y ticket (no se reutiliza el ticket anterior) y se re-suscriben automáticamente las suscripciones activas de shell/thread con el `afterSequence` acumulado (snapshot o último `sequence` visto).
+- Keepalive: cada `pingIntervalMs` envía `Ping`; si pasan `pingTimeoutMs` sin ningún frame entrante (incluido `Pong`) cierra el socket medio-abierto y reconecta. El servidor también manda `Pong` como heartbeat cada 20 s.
+- En cada reconexión se vuelve a pedir bearer y ticket (no se reutiliza el ticket anterior) y se re-suscriben automáticamente las suscripciones activas de shell/thread con el `afterSequence` acumulado (snapshot autoritativo o último `sequence` visto). Los snapshots parciales de enriquecimiento (`resolvedRepositoryIdentityRoots`) no mueven el cursor.
 - Los handlers `onValue` reciben `OrchestrationV2ThreadStreamItem` / `OrchestrationV2ShellStreamItem` decodificados con los codecs de contratos (fechas como `DateTime.Utc`), listos para `applyThreadStreamItem` de `@t3tools/client-runtime/state/thread-stream`. Si un frame nuevo no valida el schema, se entrega tal cual para no perder actualizaciones.
-- `subscribeThread`/`subscribeShell` usan por defecto `requestCompletionMarker: true`. `onExit` se llama solo si el stream termina del lado servidor; un corte de socket dispara reconexión y resync sin `onExit`. `subscription.cancel()` envía `Interrupt` y deja de entregar frames.
+- `subscribeThread`/`subscribeShell` usan por defecto `requestCompletionMarker: true`. `onExit` se llama si el stream termina del lado servidor o si la conexión se cierra permanentemente (`close()` o sin reconexión), con error `connection_closed`; un corte de socket con reconexión dispara resync sin `onExit`. `subscription.cancel()` envía `Interrupt` y deja de entregar frames.
+- `resync()` (en el handle de suscripción) cancela el stream actual y lo reabre sin `afterSequence` (o con el `afterSequence` explícito que se pase). Con `acceptTextDeltas: true`, si un `text-delta` llega con un `offset` inválido para el estado local, llama a `subscription.resync()` para descartar el delta corrupto y obtener un snapshot nuevo; `applyThreadStreamItem` ignora el delta inválido pero no pide resync por sí solo.
 - Si `subscribeShell` recibe `{ kind: "snapshot-required" }`, reinicia la suscripción sin `afterSequence` para pedir snapshot completo.
+- Frames JSON inválidos o con forma incorrecta emiten `error` con `code: "protocol_error"` y cierran el socket (con reconexión si está activa). Un `Defect` o un `Exit` con causa `Die` emite `rpc_defect` y re-suscribe la suscripción tras reconectar en vez de dejarla muerta.
 
 ## Ejemplo de uso
 

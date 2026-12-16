@@ -25,6 +25,9 @@ export function threadStreamItemSequenceUpdate(raw: unknown): StreamSequenceUpda
 export function shellStreamItemSequenceUpdate(raw: unknown): StreamSequenceUpdate {
   if (!isRecord(raw)) return { sequence: undefined };
   if (raw.kind === "snapshot") {
+    // Enrichment refreshes are partial snapshots carrying the latest application sequence;
+    // they must leave the resume cursor alone (see ShellStream.ts / shellReducer.ts).
+    if (raw.resolvedRepositoryIdentityRoots !== undefined) return { sequence: undefined };
     const snapshot = raw.snapshot;
     if (isRecord(snapshot) && typeof snapshot.snapshotSequence === "number") {
       return { sequence: snapshot.snapshotSequence, reset: true };

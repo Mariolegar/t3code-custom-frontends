@@ -13,7 +13,7 @@ import {
 
 import { resolveDesktopConnection, type FetchLike } from "./bootstrap.ts";
 import { decodeShellStreamItem, decodeThreadStreamItem, decodeUsageSummary } from "./codecs.ts";
-import { exitToError, FrontendKitError } from "./errors.ts";
+import { connectionClosedExit, exitHasDefect, exitToError, FrontendKitError } from "./errors.ts";
 import type { RpcExit } from "./protocol.ts";
 import {
   createRpcClient,
@@ -58,6 +58,8 @@ export interface T3Subscription {
   readonly id: number;
   readonly cancel: () => void;
   readonly isActive: () => boolean;
+  /** Cancels and reopens the stream; omitting afterSequence forces a fresh snapshot. */
+  readonly resync: (afterSequence?: number) => void;
 }
 
 export type T3ClientEvent =
@@ -82,6 +84,7 @@ export interface T3ClientOptions {
   readonly resolveSocketUrl?: () => string | Promise<string>;
   readonly reconnect?: boolean | ReconnectOptions;
   readonly pingIntervalMs?: number;
+  readonly pingTimeoutMs?: number;
 }
 
 export interface T3Client {
@@ -104,6 +107,7 @@ interface SubscriptionDescriptor {
   readonly payloadForAttempt: () => unknown;
   readonly handleValue: (raw: unknown) => void;
   readonly handleExit: (exit: RpcExit) => void;
+  readonly setSequence: (sequence: number | undefined) => void;
   currentHandle: RpcSubscription | undefined;
   closed: boolean;
 }
@@ -134,6 +138,7 @@ class T3ClientImpl implements T3Client {
         : { createWebSocket: options.createWebSocket }),
       ...(options.reconnect === undefined ? {} : { reconnect: options.reconnect }),
       ...(options.pingIntervalMs === undefined ? {} : { pingIntervalMs: options.pingIntervalMs }),
+      ...(options.pingTimeoutMs === undefined ? {} : { pingTimeoutMs: options.pingTimeoutMs }),
       onStateChange: (state, previous) => this.emit({ type: "state", state, previous }),
       onOpen: ({ reconnected }) => {
         this.emit({ type: "connected", reconnected });
@@ -167,9 +172,15 @@ class T3ClientImpl implements T3Client {
   }
 
   close(): void {
-    for (const descriptor of this.subscriptions.values()) {
+    const exit = connectionClosedExit("T3 client was closed.");
+    for (const descriptor of Array.from(this.subscriptions.values())) {
       descriptor.closed = true;
       descriptor.currentHandle = undefined;
+      try {
+        descriptor.handleExit(exit);
+      } catch (cause) {
+        this.reportListenerError(cause);
+      }
     }
     this.subscriptions.clear();
     this.rpc.close();
@@ -236,6 +247,9 @@ class T3ClientImpl implements T3Client {
       handleExit: (exit) => {
         onExit?.(exit);
       },
+      setSequence: (sequence) => {
+        lastSequence = sequence;
+      },
       currentHandle: undefined,
       closed: false,
     };
@@ -245,6 +259,7 @@ class T3ClientImpl implements T3Client {
       id,
       cancel: () => this.cancelSubscription(id),
       isActive: () => this.subscriptions.has(id),
+      resync: (afterSequence) => this.resyncSubscription(id, afterSequence),
     };
   }
 
@@ -295,6 +310,9 @@ class T3ClientImpl implements T3Client {
       handleExit: (exit) => {
         onExit?.(exit);
       },
+      setSequence: (sequence) => {
+        lastSequence = sequence;
+      },
       currentHandle: undefined,
       closed: false,
     };
@@ -304,11 +322,14 @@ class T3ClientImpl implements T3Client {
       id,
       cancel: () => this.cancelSubscription(id),
       isActive: () => this.subscriptions.has(id),
+      resync: (afterSequence) => this.resyncSubscription(id, afterSequence),
     };
   }
 
   private startDescriptor(descriptor: SubscriptionDescriptor): void {
-    if (descriptor.closed || !this.rpc.isConnected) return;
+    if (descriptor.closed || descriptor.currentHandle !== undefined || !this.rpc.isConnected) {
+      return;
+    }
     let handle: RpcSubscription | undefined;
     try {
       handle = this.rpc.subscribe(descriptor.tag, descriptor.payloadForAttempt(), {
@@ -318,9 +339,13 @@ class T3ClientImpl implements T3Client {
         },
         onExit: (exit) => {
           if (descriptor.closed) return;
+          if (descriptor.currentHandle === handle) descriptor.currentHandle = undefined;
+          if (exitHasDefect(exit)) {
+            this.scheduleResubscribe(descriptor);
+            return;
+          }
           descriptor.closed = true;
           this.subscriptions.delete(descriptor.id);
-          if (descriptor.currentHandle === handle) descriptor.currentHandle = undefined;
           try {
             descriptor.handleExit(exit);
           } catch (cause) {
@@ -337,6 +362,25 @@ class T3ClientImpl implements T3Client {
     }
     if (descriptor.closed) handle.cancel();
     else descriptor.currentHandle = handle;
+  }
+
+  private scheduleResubscribe(descriptor: SubscriptionDescriptor): void {
+    queueMicrotask(() => {
+      if (descriptor.closed) return;
+      if (descriptor.currentHandle !== undefined) return;
+      if (!this.rpc.isConnected) return;
+      this.startDescriptor(descriptor);
+    });
+  }
+
+  private resyncSubscription(id: number, afterSequence: number | undefined): void {
+    const descriptor = this.subscriptions.get(id);
+    if (descriptor === undefined || descriptor.closed) return;
+    descriptor.setSequence(afterSequence);
+    const handle = descriptor.currentHandle;
+    descriptor.currentHandle = undefined;
+    handle?.cancel();
+    if (this.rpc.isConnected) this.startDescriptor(descriptor);
   }
 
   private cancelSubscription(id: number): void {

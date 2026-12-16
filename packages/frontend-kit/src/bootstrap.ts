@@ -187,6 +187,8 @@ export function buildWebSocketUrl(input: {
   if (url.pathname === "" || url.pathname === "/") url.pathname = "/ws";
   url.searchParams.set("wsTicket", input.wsTicket);
   url.searchParams.set(ORCHESTRATION_PROTOCOL_QUERY_PARAM, String(ORCHESTRATION_PROTOCOL_VERSION));
+  // Count-windowed streams release up to 4 chunks per Ack (see OutputProtocol.ts).
+  url.searchParams.set("ackWindow", "4");
   return url.toString();
 }
 
