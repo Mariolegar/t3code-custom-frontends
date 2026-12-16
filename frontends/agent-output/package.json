@@ -6,12 +6,14 @@
   "scripts": {
     "dev": "vp dev",
     "build": "vp build",
-    "typecheck": "effect-tsgo tsrs --noEmit"
+    "typecheck": "effect-tsgo tsrs --noEmit",
+    "test": "vp test run --config ../../vite.config.ts --dir ."
   },
   "dependencies": {
     "@t3tools/agent-metrics": "workspace:*",
     "@t3tools/contracts": "workspace:*",
     "@t3tools/frontend-kit": "workspace:*",
+    "effect": "catalog:",
     "react": "catalog:",
     "react-dom": "catalog:"
   },
