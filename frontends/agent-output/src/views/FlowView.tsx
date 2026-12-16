@@ -1,54 +1,75 @@
-import { EmptyState, Panel } from "../components";
+import { usePulso, usePulsoThread, type ConnectionStatus } from "../runtime";
+import { ErrorsPanel } from "../panels/flow/ErrorsPanel";
+import { StepsPanel } from "../panels/flow/StepsPanel";
+import { ToolWaterfallPanel } from "../panels/flow/ToolWaterfallPanel";
+import { flowSnapshotNow, type FlowPanelGate } from "../panels/flow/model";
+
+function isOfflineConnection(connection: ConnectionStatus): boolean {
+  return connection === "offline" || connection === "error";
+}
 
 export function FlowView() {
+  const { connection, demo, error, retry, shellLoaded } = usePulso();
+  const { projection, selectedThreadId, threads } = usePulsoThread();
+  const now = flowSnapshotNow(projection);
+
+  let gate: FlowPanelGate;
+
+  if (projection !== null) {
+    const stale = !demo && isOfflineConnection(connection);
+    gate = { loading: false, error: null, stale, placeholder: null };
+  } else if (!demo && isOfflineConnection(connection)) {
+    gate = {
+      loading: false,
+      error: error ?? "Sin conexión con T3 Code.",
+      stale: false,
+      onRetry: retry,
+      placeholder: null,
+    };
+  } else if (selectedThreadId === null) {
+    if (demo || shellLoaded || connection === "live") {
+      gate = {
+        loading: false,
+        error: null,
+        stale: false,
+        placeholder:
+          threads.length > 0
+            ? {
+                title: "Elegí un hilo",
+                description:
+                  "Seleccioná un hilo en la barra superior para ver su flujo de herramientas, pasos y errores.",
+              }
+            : {
+                title: "Sin hilos",
+                description: "Todavía no hay hilos para mostrar en Pulso.",
+              },
+      };
+    } else {
+      gate = { loading: true, error: null, stale: false, placeholder: null };
+    }
+  } else if (demo) {
+    gate = {
+      loading: false,
+      error: null,
+      stale: false,
+      placeholder: {
+        title: "Sin datos demo para este hilo",
+        description:
+          "El modo demo solo incluye la proyección del hilo de ejemplo. Elegí «Instrumentar medidor de salida» o quitá ?demo=1.",
+      },
+    };
+  } else {
+    gate = { loading: true, error: null, stale: false, placeholder: null };
+  }
+
   return (
     <div className="view">
       <h1 className="sr-only">Flujo</h1>
 
       <div className="view-grid">
-        <Panel
-          className="span-7 flow-waterfall"
-          title="Waterfall de herramientas"
-          subtitle="Invocaciones, solapamientos, duración y reintentos"
-          actions={
-            <div className="segmented" role="group" aria-label="Ventana del waterfall (sin datos)">
-              <button type="button" className="segment" disabled aria-pressed="true">
-                Último turno
-              </button>
-              <button type="button" className="segment" disabled aria-pressed="false">
-                60 s
-              </button>
-            </div>
-          }
-        >
-          <EmptyState
-            compact
-            title="Sin llamadas de herramientas"
-            description="Sin conexión — esperando stream para dibujar el waterfall del turno activo."
-          />
-        </Panel>
-
-        <Panel
-          className="span-5 flow-steps"
-          title="Steps: thinking vs output"
-          subtitle="Mezcla de thinking, texto y tool calls por step"
-          actions={
-            <div className="segmented" role="group" aria-label="Métrica de los steps (sin datos)">
-              <button type="button" className="segment" disabled aria-pressed="true">
-                Tokens
-              </button>
-              <button type="button" className="segment" disabled aria-pressed="false">
-                Duración
-              </button>
-            </div>
-          }
-        >
-          <EmptyState
-            compact
-            title="Sin steps todavía"
-            description="Sin conexión — los pasos aparecerán cuando empiece un turno con salida."
-          />
-        </Panel>
+        <ToolWaterfallPanel projection={projection} gate={gate} demo={demo} now={now} />
+        <StepsPanel projection={projection} gate={gate} demo={demo} now={now} />
+        <ErrorsPanel projection={projection} gate={gate} demo={demo} />
       </div>
     </div>
   );
