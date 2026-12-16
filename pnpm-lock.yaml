@@ -1635,6 +1635,15 @@ importers:
 
   frontends/agent-output:
     dependencies:
+      '@t3tools/agent-metrics':
+        specifier: workspace:*
+        version: link:../../packages/agent-metrics
+      '@t3tools/contracts':
+        specifier: workspace:*
+        version: link:../../packages/contracts
+      '@t3tools/frontend-kit':
+        specifier: workspace:*
+        version: link:../../packages/frontend-kit
       react:
         specifier: 'catalog:'
         version: 19.3.0

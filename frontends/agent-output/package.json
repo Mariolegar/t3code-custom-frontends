@@ -9,6 +9,9 @@
     "typecheck": "effect-tsgo tsrs --noEmit"
   },
   "dependencies": {
+    "@t3tools/agent-metrics": "workspace:*",
+    "@t3tools/contracts": "workspace:*",
+    "@t3tools/frontend-kit": "workspace:*",
     "react": "catalog:",
     "react-dom": "catalog:"
   },
